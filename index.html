@@ -494,6 +494,8 @@ function landCard(l){
   if(m > 0) rows += '<div class="row">'+ICON.tag+'<span class="k">سعر المتر</span><strong>'+money(m)+'</strong></div>';
   if(l.owner) rows += '<div class="row">'+ICON.door+'<span class="k">صاحب الوحدة</span><span>'+esc(l.owner)+'</span></div>';
   if(l.commission) rows += '<div class="row">'+ICON.money+'<span class="k">العمولة</span><span>'+esc(l.commission)+'</span></div>';
+  if(l.floor) rows += '<div class="row">'+ICON.door+'<span class="k">الدور / الشقة</span><span>'+esc(l.floor)+'</span></div>';
+  if(l.delivery) rows += '<div class="row">'+ICON.cal+'<span class="k">الاستلام</span><span>'+esc(l.delivery)+'</span></div>';
   var specs = [];
   if(l.type) specs.push(esc(l.type));
   return '<article class="card" data-kind="lands" data-id="'+esc(l.id)+'" role="button" tabindex="0">'
@@ -514,6 +516,8 @@ function unitCard(u){
   else if(u.plan) plan = u.plan;
   if(plan) rows += '<div class="row">'+ICON.cal+'<span class="k">الدفع</span><span>'+esc(plan)+'</span></div>';
   if(num(u.area) > 0 && num(u.price) > 0) rows += '<div class="row">'+ICON.tag+'<span class="k">سعر المتر</span><strong>'+money(ppm(u))+'</strong></div>';
+  if(u.floor) rows += '<div class="row">'+ICON.door+'<span class="k">الدور / الشقة</span><span>'+esc(u.floor)+'</span></div>';
+  if(u.delivery) rows += '<div class="row">'+ICON.cal+'<span class="k">الاستلام</span><span>'+esc(u.delivery)+'</span></div>';
   return '<article class="card" data-kind="units" data-id="'+esc(u.id)+'" role="button" tabindex="0">'
     + '<div class="card-top"><div><h3 class="card-title">'+esc(u.project||'بدون كومباوند')+'</h3>'
     + '<p class="card-sub">'+(u.code ? 'كود '+esc(u.code) : 'بدون كود')+(specs.length ? ' · ' + specs.join(' · ') : '')+'</p></div>'+badge(u.status)+'</div>'
@@ -620,6 +624,8 @@ var FORMS = {
       {k:'price', l:'السعر (ج.م)', t:'number', mode:'numeric', ph:'0', full:true},
       {k:'owner', l:'صاحب الوحدة', t:'text', ph:'اسم صاحب الوحدة'},
       {k:'commission', l:'العمولة', t:'text', ph:'مثال: 1% أو 10 ألف'},
+      {k:'floor', l:'الدور أو رقم الشقة', t:'text', ph:'مثال: الدور التالت / شقة 12'},
+      {k:'delivery', l:'الاستلام', t:'text', ph:'مثال: فوري / استلام 6 شهور / 2027'},
       {k:'notes', l:'ملاحظات', t:'textarea', full:true, ph:'مثلاً: بحري، فيها توصيلات، صاحبها مستعجل'}
     ]
   },
@@ -636,6 +642,8 @@ var FORMS = {
       {k:'price', l:'السعر (ج.م)', t:'number', mode:'numeric', ph:'0', full:true},
       {k:'plan', l:'طريقة الدفع', t:'select', o:U_PLAN},
       {k:'years', l:'سنين التقسيط', t:'number', mode:'numeric', ph:'0', dep:{key:'plan', val:'تقسيط'}},
+      {k:'floor', l:'الدور أو رقم الشقة', t:'text', ph:'مثال: الدور التالت / شقة 12'},
+      {k:'delivery', l:'الاستلام', t:'text', ph:'مثال: فوري / استلام 6 شهور / 2027'},
       {k:'notes', l:'ملاحظات', t:'textarea', full:true, ph:'مثلاً: دور تالت، فيو مفتوح، استلام 2027'}
     ]
   }
