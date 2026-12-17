@@ -321,7 +321,6 @@ var C_STATUS = ['جديد','بيتابع','متفاوض','قفل','ضايع'];
 var P_STATUS = ['متاح','محجوز','مباع'];
 var C_SRC = ['فيسبوك','واتساب','توصية','معرض'];
 var C_WANT = ['أرض','وحدة','الاتنين'];
-var U_TYPE = ['شقة','فيلا','دوبلكس','إداري','محل'];
 var U_PLAN = ['كاش','تقسيط'];
 
 var db = { clients: [], lands: [], units: [] };
@@ -624,7 +623,7 @@ var FORMS = {
       {k:'code', l:'الكود', t:'text', ph:'مثال: A-304'},
       {k:'status', l:'الحالة', t:'select', o:P_STATUS},
       {k:'project', l:'الكومباوند / المشروع', t:'text', req:true, ph:'مثال: كمبوند بالم هيلز', full:true},
-      {k:'type', l:'النوع', t:'select', o:U_TYPE},
+      {k:'type', l:'النوع', t:'text', ph:'شقة / فيلا / دوبلكس / روف'},
       {k:'area', l:'المساحة (م²)', t:'number', mode:'numeric', ph:'0'},
       {k:'rooms', l:'عدد الغرف', t:'number', mode:'numeric', ph:'0'},
       {k:'baths', l:'عدد الحمامات', t:'number', mode:'numeric', ph:'0'},
