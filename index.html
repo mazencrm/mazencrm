@@ -261,11 +261,11 @@ input,select,textarea{font-family:inherit}
   </button>
   <button class="tab" data-tab="lands" type="button">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/></svg>
-    <span>الأراضي</span>
+    <span>وحدات الغير</span>
   </button>
   <button class="tab" data-tab="units" type="button">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6.5a1.5 1.5 0 0 1 1.5-1.5h6A1.5 1.5 0 0 1 13 6.5V21"/><path d="M13 10.5h5.5A1.5 1.5 0 0 1 20 12v9"/><path d="M2.5 21h19"/><path d="M7 9h2M7 13h2M7 17h2M16 14h1.5M16 18h1.5"/></svg>
-    <span>الوحدات</span>
+    <span>وحدات الرحمة</span>
   </button>
   <button class="tab" data-tab="follows" type="button">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 1 0-12 0c0 5-2 6.5-2 6.5h16s-2-1.5-2-6.5Z"/><path d="M10.3 19a2 2 0 0 0 3.4 0"/></svg>
@@ -381,7 +381,7 @@ var ICON = {
 
 var TAB_META = {
   clients: { addLabel:'عميل جديد',  empty:'لسه مفيش عملاء',  emptyHint:'ابدأ بإضافة أول عميل: الاسم والموبايل والميزانية.', ph:'ابحث بالاسم أو الموبايل', form:'clients' },
-  lands:   { addLabel:'أرض جديدة',  empty:'لسه مفيش أراضي',  emptyHint:'ضيف الأراضي اللي معاك بالكود والمكان والمساحة.', ph:'ابحث بالكود أو المكان', form:'lands' },
+  lands:   { addLabel:'وحدة الغير',  empty:'لسه مفيش وحدات غير',  emptyHint:'ضيف وحدات الناس اللي بتسوّقها بعمولة: الكود والمشروع والمساحة والسعر والعمولة.', ph:'ابحث بالكود أو المشروع', form:'lands' },
   units:   { addLabel:'وحدة جديدة', empty:'لسه مفيش وحدات', emptyHint:'ضيف الوحدات بالكومباوند والنوع والسعر.', ph:'ابحث بالكود أو الكومباوند', form:'units' },
   follows: { addLabel:'عميل جديد',  empty:'مفيش متابعات النهاردة', emptyHint:'كل العملاء اللي معاد متابعتهم جاي النهاردة أو فات موجودين هنا.', ph:'ابحث بالاسم', form:'clients' }
 };
@@ -420,8 +420,8 @@ function renderSummary(){
   var late = overdueCount();
   var cells = [
     {n: db.clients.length, l: 'عدد العملاء', alert:false},
-    {n: availL, l: 'أراضي متاحة', alert:false},
-    {n: availU, l: 'وحدات متاحة', alert:false},
+    {n: availL, l: 'وحدات الغير', alert:false},
+    {n: availU, l: 'وحدات الرحمة', alert:false},
     {n: late, l: 'متابعات متأخرة', alert: late > 0}
   ];
   $('#summary').innerHTML = cells.map(function(c){
@@ -492,10 +492,13 @@ function landCard(l){
   if(num(l.price) > 0) rows += '<div class="row">'+ICON.money+'<span class="k">السعر</span><strong>'+money(l.price)+'</strong></div>';
   var m = ppm(l);
   if(m > 0) rows += '<div class="row">'+ICON.tag+'<span class="k">سعر المتر</span><strong>'+money(m)+'</strong></div>';
-  if(num(l.frontage) > 0) rows += '<div class="row">'+ICON.pin+'<span class="k">الواجهة</span><span>'+fmt(l.frontage)+' م</span></div>';
+  if(l.owner) rows += '<div class="row">'+ICON.door+'<span class="k">صاحب الوحدة</span><span>'+esc(l.owner)+'</span></div>';
+  if(l.commission) rows += '<div class="row">'+ICON.money+'<span class="k">العمولة</span><span>'+esc(l.commission)+'</span></div>';
+  var specs = [];
+  if(l.type) specs.push(esc(l.type));
   return '<article class="card" data-kind="lands" data-id="'+esc(l.id)+'" role="button" tabindex="0">'
-    + '<div class="card-top"><div><h3 class="card-title">'+esc(l.location||'بدون مكان')+'</h3>'
-    + '<p class="card-sub">'+(l.code ? 'كود '+esc(l.code) : 'بدون كود')+'</p></div>'+badge(l.status)+'</div>'
+    + '<div class="card-top"><div><h3 class="card-title">'+esc(l.location||'بدون مشروع')+'</h3>'
+    + '<p class="card-sub">'+(l.code ? 'كود '+esc(l.code) : 'بدون كود')+(specs.length ? ' · ' + specs.join(' · ') : '')+'</p></div>'+badge(l.status)+'</div>'
     + (rows ? '<div class="rows">'+rows+'</div>' : '') + notesHTML(l) + '</article>';
 }
 function unitCard(u){
@@ -580,7 +583,7 @@ function renderList(){
       list.sort(function(a,b){ return String(b.createdAt||'').localeCompare(String(a.createdAt||'')); });
     }
     if(list.length){
-      var unit = state.tab === 'clients' ? 'عميل' : state.tab === 'lands' ? 'أرض' : 'وحدة';
+      var unit = state.tab === 'clients' ? 'عميل' : 'وحدة';
       html += '<div class="list-head"><span>'+list.length+' '+unit+'</span><span>دوس على أي سجل للتعديل</span></div>';
       html += list.map(state.tab === 'clients' ? clientCard : (state.tab === 'lands' ? landCard : unitCard)).join('');
     }
@@ -607,15 +610,17 @@ var FORMS = {
     ]
   },
   lands: {
-    noun: 'أرض', key: 'location',
+    noun: 'وحدة الغير', key: 'location',
     fields: [
-      {k:'code', l:'الكود', t:'text', ph:'مثال: أ-12'},
+      {k:'code', l:'الكود', t:'text', ph:'مثال: ب-12'},
       {k:'status', l:'الحالة', t:'select', o:P_STATUS},
-      {k:'location', l:'المكان', t:'text', req:true, ph:'مثال: حدائق أكتوبر - الحي الثاني', full:true},
+      {k:'location', l:'المشروع أو المنطقة', t:'text', req:true, ph:'مثال: كمبوند بالم هيلز أو حدائق أكتوبر', full:true},
+      {k:'type', l:'النوع', t:'select', o:U_TYPE, keepExisting:true},
       {k:'area', l:'المساحة (م²)', t:'number', mode:'numeric', ph:'0'},
-      {k:'frontage', l:'الواجهة / عرض الشارع (م)', t:'number', mode:'numeric', ph:'0'},
       {k:'price', l:'السعر (ج.م)', t:'number', mode:'numeric', ph:'0', full:true},
-      {k:'notes', l:'ملاحظات', t:'textarea', full:true, ph:'مثلاً: ترخيص سكني، بحري، فيها توصيلات'}
+      {k:'owner', l:'صاحب الوحدة', t:'text', ph:'اسم صاحب الوحدة'},
+      {k:'commission', l:'العمولة', t:'text', ph:'مثال: 1% أو 10 ألف'},
+      {k:'notes', l:'ملاحظات', t:'textarea', full:true, ph:'مثلاً: بحري، فيها توصيلات، صاحبها مستعجل'}
     ]
   },
   units: {
@@ -846,7 +851,7 @@ function importBackup(file){
     if(!c.length && !l.length && !u.length){ toast('مفيش بيانات في الملف'); return; }
     askConfirm({
       title: 'استيراد نسخة احتياطية',
-      text: 'الملف فيه ' + c.length + ' عميل و ' + l.length + ' أرض و ' + u.length + ' وحدة. هتضاف للبيانات الحالية، وأي سجل بنفس المعرف هيتحدث.',
+      text: 'الملف فيه ' + c.length + ' عميل و ' + l.length + ' وحدة غير و ' + u.length + ' وحدة رحمة. هتضاف للبيانات الحالية، وأي سجل بنفس المعرف هيتحدث.',
       ok: 'استيراد',
       danger: false,
       onYes: function(){
