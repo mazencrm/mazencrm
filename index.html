@@ -321,6 +321,7 @@ var C_STATUS = ['جديد','بيتابع','متفاوض','قفل','ضايع'];
 var P_STATUS = ['متاح','محجوز','مباع'];
 var C_SRC = ['فيسبوك','واتساب','توصية','معرض'];
 var C_WANT = ['أرض','وحدة','الاتنين'];
+var U_TYPE = ['شقة','دوبلكس','فيلا','أرض','محل','إداري','شقة بيزمنت','روف'];
 var U_PLAN = ['كاش','تقسيط'];
 
 var db = { clients: [], lands: [], units: [] };
@@ -623,7 +624,7 @@ var FORMS = {
       {k:'code', l:'الكود', t:'text', ph:'مثال: A-304'},
       {k:'status', l:'الحالة', t:'select', o:P_STATUS},
       {k:'project', l:'الكومباوند / المشروع', t:'text', req:true, ph:'مثال: كمبوند بالم هيلز', full:true},
-      {k:'type', l:'النوع', t:'text', ph:'شقة / فيلا / دوبلكس / روف'},
+      {k:'type', l:'النوع', t:'select', o:U_TYPE, keepExisting:true},
       {k:'area', l:'المساحة (م²)', t:'number', mode:'numeric', ph:'0'},
       {k:'rooms', l:'عدد الغرف', t:'number', mode:'numeric', ph:'0'},
       {k:'baths', l:'عدد الحمامات', t:'number', mode:'numeric', ph:'0'},
@@ -642,9 +643,13 @@ function fieldHTML(f, rec){
   var label = '<label for="'+id+'">'+esc(f.l)+(f.req?' <span class="req">*</span>':'')+'</label>';
   var input;
   if(f.t === 'select'){
-    var opts = '<option value="">— اختر —</option>' + f.o.map(function(o){
+    var opts = '<option value=""'+(f.keepExisting?' hidden':'')+'>— اختر —</option>' + f.o.map(function(o){
       return '<option value="'+esc(o)+'"'+(String(v)===o?' selected':'')+'>'+esc(o)+'</option>';
     }).join('');
+    if(f.keepExisting && v !== '' && f.o.indexOf(String(v)) === -1){
+      var existing = esc(v).replace(/\r/g, '&#13;').replace(/\n/g, '&#10;');
+      opts += '<option value="'+existing+'" selected>'+existing+'</option>';
+    }
     input = '<select id="'+id+'" name="'+f.k+'">'+opts+'</select>';
   } else if(f.t === 'textarea'){
     input = '<textarea id="'+id+'" name="'+f.k+'" placeholder="'+esc(f.ph||'')+'">'+esc(v)+'</textarea>';
@@ -712,7 +717,8 @@ function collect(kind){
   FORMS[kind].fields.forEach(function(f){
     var el = $('[name="'+f.k+'"]', body);
     if(!el){ return; }
-    var v = String(el.value||'').trim();
+    var v = String(el.value||'');
+    if(!f.keepExisting) v = v.trim();
     out[f.k] = (f.t === 'number') ? (v === '' ? null : num(v)) : v;
   });
   return out;
