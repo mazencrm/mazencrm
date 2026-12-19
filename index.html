@@ -122,6 +122,8 @@ input,select,textarea{font-family:inherit}
 .pushbar .pb-txt{line-height:1.6}
 .pushbar .pb-btn{flex:none;height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--accent-line);background:var(--accent-soft);color:var(--accent-dark);font-weight:700;font-family:inherit;font-size:12.5px;cursor:pointer}
 .pushbar.on{background:#F1F7F1;border-color:#D7E8D7}
+.pushbar .pb-actions{display:flex;gap:6px;flex:none}
+.pushbar .pb-btn-ghost{background:transparent}
 .empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:44px 24px;color:var(--muted)}
 .empty .ico{width:54px;height:54px;border-radius:18px;background:var(--surface);border:1px solid var(--line);display:grid;place-items:center;color:var(--accent);box-shadow:var(--shadow-1)}
 .empty .ico svg{width:24px;height:24px}
@@ -1037,7 +1039,8 @@ function renderPushBar(){
   pushBarState = st;
   if(st === 'on'){
     bar.hidden = false; bar.className = 'pushbar on';
-    bar.innerHTML = '<span class="pb-txt">إشعارات المتابعة شغالة على الجهاز ده</span><button class="pb-btn" id="pbBtn" type="button">إيقاف</button>';
+    bar.innerHTML = '<span class="pb-txt">إشعارات المتابعة شغالة على الجهاز ده</span><span class="pb-actions"><button class="pb-btn" id="pbTest" type="button">جرّب إشعار</button><button class="pb-btn pb-btn-ghost" id="pbBtn" type="button">إيقاف</button></span>';
+    $('#pbTest').addEventListener('click', testPush);
     $('#pbBtn').addEventListener('click', disablePush);
     return;
   }
@@ -1077,6 +1080,13 @@ function enablePush(){
   }).catch(function(){
     toast('حصلت مشكلة في تفعيل الإشعارات'); pushBarState = ''; renderPushBar();
   });
+}
+function testPush(){
+  postJSON('/test', {device: deviceId()}).then(function(res){
+    if(res && res.ok) toast('اتبعت إشعار تجربة');
+    else if(res && res.status === 404) toast('الجهاز مش مسجل — دوس فعّل الإشعارات');
+    else toast('الإشعار مش راح، جرّب تاني');
+  }).catch(function(){ toast('مش قادر أوصل للسيرفر'); });
 }
 function disablePush(){
   navigator.serviceWorker.ready.then(function(reg){
