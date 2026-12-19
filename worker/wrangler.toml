@@ -1,0 +1,14 @@
+name = "mazencrm-push"
+main = "worker.js"
+compatibility_date = "2026-12-19"
+
+# Secrets live in the Cloudflare dashboard (Settings > Variables and secrets).
+# Nothing sensitive belongs in this file.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mazencrm-push"
+database_id = "0fcce1e1-72cf-42c0-a602-05ec1ba23f38"
+
+[triggers]
+crons = ["* * * * *"]
