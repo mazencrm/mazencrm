@@ -117,6 +117,11 @@ input,select,textarea{font-family:inherit}
 .btn-done{flex:none;height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--accent-line);background:var(--accent-soft);color:var(--accent-dark);font-size:12.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .btn-done svg{width:14px;height:14px}
 .btn-done:active{background:var(--accent-line)}
+.pushbar{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:10px 14px 0;padding:10px 12px;border-radius:14px;border:1px solid var(--line);background:var(--surface);font-size:12.5px;color:var(--ink-2)}
+.pushbar[hidden]{display:none}
+.pushbar .pb-txt{line-height:1.6}
+.pushbar .pb-btn{flex:none;height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--accent-line);background:var(--accent-soft);color:var(--accent-dark);font-weight:700;font-family:inherit;font-size:12.5px;cursor:pointer}
+.pushbar.on{background:#F1F7F1;border-color:#D7E8D7}
 .empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:44px 24px;color:var(--muted)}
 .empty .ico{width:54px;height:54px;border-radius:18px;background:var(--surface);border:1px solid var(--line);display:grid;place-items:center;color:var(--accent);box-shadow:var(--shadow-1)}
 .empty .ico svg{width:24px;height:24px}
@@ -279,6 +284,7 @@ input,select,textarea{font-family:inherit}
 
 <main>
   <section class="summary" id="summary" aria-label="ملخص سريع"></section>
+  <section class="pushbar" id="pushBar" hidden></section>
   <section class="toolbar">
     <div class="search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -381,6 +387,7 @@ var saveWarned = false;
 function save(){
   try{
     localStorage.setItem(KEY, JSON.stringify({v:1, savedAt:new Date().toISOString(), clients:db.clients, lands:db.lands, units:db.units}));
+    syncSoon();
   }catch(e){
     if(!saveWarned){ saveWarned = true; toast('المتصفح مش بيسمح بالحفظ. اعمل نسخة احتياطية'); }
   }
@@ -656,7 +663,7 @@ function renderList(){
   box.innerHTML = html || emptyHTML();
 }
 
-function renderAll(){ renderSummary(); renderChips(); renderTabs(); renderList(); }
+function renderAll(){ renderSummary(); renderPushBar(); renderChips(); renderTabs(); renderList(); }
 
 /* ============ النماذج ============ */
 var FORMS = {
@@ -936,6 +943,143 @@ function importBackup(file){
   reader.readAsText(file);
 }
 
+/* ============ إشعارات المتابعة (Web Push) ============ */
+var PUSH_WORKER = 'https://mazencrm-push.mazentrader144.workers.dev';
+var VAPID_PUBLIC = 'BGwdYQIfCqt7KzO9-Y3fnl3f9adcJFILvEgCKlq0buHpeMxHtpcwmneFy2BGG0qLcKHmZ2YHAAJi-HxK_BQ17cU';
+var DEVICE_KEY = 'mazen.crm.device';
+var pushOn = false;
+var pushBarState = '';
+
+function deviceId(){
+  var d = '';
+  try{ d = localStorage.getItem(DEVICE_KEY) || ''; }catch(e){}
+  if(!/^[A-Za-z0-9_-]{16,64}$/.test(d)){
+    d = (uid('d') + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9_-]/g, '');
+    try{ localStorage.setItem(DEVICE_KEY, d); }catch(e){}
+  }
+  return d;
+}
+function pushSupported(){
+  return ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+}
+function isStandalone(){
+  try{ if(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true; }catch(e){}
+  return !!(navigator.standalone);
+}
+function isiOS(){
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function b64ToBytes(s){
+  var pad = s.length % 4 ? new Array(5 - (s.length % 4)).join('=') : '';
+  var b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + pad);
+  var out = new Uint8Array(b.length);
+  for(var i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+  return out;
+}
+function followupsForPush(){
+  var out = [];
+  db.clients.forEach(function(c){
+    if(!c.nextFollow) return;
+    var t = followTime(c);
+    var p = String(c.nextFollow).split('-');
+    if(p.length !== 3) return;
+    var when = new Date(+p[0], (+p[1]) - 1, +p[2], t.h, t.m, 0).getTime();
+    if(!isFinite(when)) return;
+    out.push({id: String(c.id), name: String(c.name || 'عميل').slice(0, 120), dueAt: when});
+  });
+  return out;
+}
+function postJSON(path, body){
+  return fetch(PUSH_WORKER + path, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body)
+  }).then(function(r){ return r.json().catch(function(){ return {}; }); });
+}
+function syncPush(){
+  if(!pushSupported()) return Promise.resolve(null);
+  return navigator.serviceWorker.ready.then(function(reg){
+    return reg.pushManager.getSubscription();
+  }).then(function(sub){
+    if(!sub) return null;
+    return postJSON('/sync', {device: deviceId(), followups: followupsForPush()});
+  }).catch(function(){ return null; });
+}
+var syncTimer;
+function syncSoon(){
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(function(){ syncPush(); }, 1200);
+}
+function refreshPushState(){
+  if(!pushSupported()){ pushOn = false; renderPushBar(); return; }
+  navigator.serviceWorker.ready.then(function(reg){
+    return reg.pushManager.getSubscription();
+  }).then(function(sub){
+    pushOn = !!sub;
+    renderPushBar();
+  }).catch(function(){ pushOn = false; renderPushBar(); });
+}
+function renderPushBar(){
+  var bar = $('#pushBar');
+  if(!bar) return;
+  if(!pushSupported()){ bar.hidden = true; pushBarState = 'none'; return; }
+  var st = pushOn ? 'on' : (Notification.permission === 'denied' ? 'blocked' : (isiOS() && !isStandalone() ? 'ios' : 'off'));
+  if(st === pushBarState) return;
+  pushBarState = st;
+  if(st === 'on'){
+    bar.hidden = false; bar.className = 'pushbar on';
+    bar.innerHTML = '<span class="pb-txt">إشعارات المتابعة شغالة على الجهاز ده</span><button class="pb-btn" id="pbBtn" type="button">إيقاف</button>';
+    $('#pbBtn').addEventListener('click', disablePush);
+    return;
+  }
+  bar.hidden = false; bar.className = 'pushbar';
+  if(st === 'blocked'){
+    bar.innerHTML = '<span class="pb-txt">الإشعارات مقفولة من إعدادات المتصفح. افتح إعدادات الموقع وفعّل الإشعارات.</span>';
+    return;
+  }
+  if(st === 'ios'){
+    bar.innerHTML = '<span class="pb-txt">عشان الإشعارات تشتغل على آيفون: زرار المشاركة ← إضافة إلى الشاشة الرئيسية ← افتح التطبيق من الأيقونة.</span>';
+    return;
+  }
+  bar.innerHTML = '<span class="pb-txt">فعّل الإشعارات عشان يوصلك تنبيه قبل كل متابعة بساعة.</span><button class="pb-btn" id="pbBtn" type="button">فعّل الإشعارات</button>';
+  $('#pbBtn').addEventListener('click', enablePush);
+}
+function enablePush(){
+  if(!pushSupported()){ toast('المتصفح ده مش بيدعم الإشعارات'); return; }
+  Notification.requestPermission().then(function(perm){
+    if(perm !== 'granted'){ toast('الإشعارات مش مفعّلة'); pushBarState = ''; renderPushBar(); return; }
+    return navigator.serviceWorker.ready.then(function(reg){
+      return reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: b64ToBytes(VAPID_PUBLIC)
+      });
+    }).then(function(sub){
+      return postJSON('/subscribe', {device: deviceId(), sub: sub.toJSON()});
+    }).then(function(res){
+      if(res && res.ok){
+        pushOn = true; pushBarState = ''; renderPushBar();
+        toast('تم تفعيل الإشعارات');
+        syncPush();
+      } else {
+        toast('حصلت مشكلة في تفعيل الإشعارات'); pushBarState = ''; renderPushBar();
+      }
+    });
+  }).catch(function(){
+    toast('حصلت مشكلة في تفعيل الإشعارات'); pushBarState = ''; renderPushBar();
+  });
+}
+function disablePush(){
+  navigator.serviceWorker.ready.then(function(reg){
+    return reg.pushManager.getSubscription();
+  }).then(function(sub){
+    var p = sub ? sub.unsubscribe() : Promise.resolve(true);
+    return p.then(function(){ return postJSON('/unsubscribe', {device: deviceId()}); });
+  }).then(function(){
+    pushOn = false; pushBarState = ''; renderPushBar();
+    toast('تم إيقاف الإشعارات');
+  }).catch(function(){ toast('مش قادر أوقف الإشعارات'); });
+}
+
 /* ============ الأحداث ============ */
 function setTab(tab, updateHash){
   if(!TAB_META[tab]) tab = 'clients';
@@ -1023,6 +1167,7 @@ function boot(){
   if(mt) mt.setAttribute('content', APP_NAME);
   load();
   wire();
+  refreshPushState();
   var h = (location.hash || '').replace('#','');
   setTab(TAB_META[h] ? h : 'clients', false);
 }
