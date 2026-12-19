@@ -117,6 +117,12 @@ input,select,textarea{font-family:inherit}
 .btn-done{flex:none;height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--accent-line);background:var(--accent-soft);color:var(--accent-dark);font-size:12.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .btn-done svg{width:14px;height:14px}
 .btn-done:active{background:var(--accent-line)}
+.ics-row{margin-top:10px}
+.btn-ics{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);font-size:12.5px;font-weight:700;cursor:pointer;font-family:inherit}
+.btn-ics svg{width:15px;height:15px}
+.btn-ics:active{background:#EEF2F8}
+.btn-ics-icon{padding:0;width:34px;flex:none}
+.foot-btns{display:flex;align-items:center;gap:6px;flex:none}
 .empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:44px 24px;color:var(--muted)}
 .empty .ico{width:54px;height:54px;border-radius:18px;background:var(--surface);border:1px solid var(--line);display:grid;place-items:center;color:var(--accent);box-shadow:var(--shadow-1)}
 .empty .ico svg{width:24px;height:24px}
@@ -416,7 +422,8 @@ var ICON = {
   tag:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 13.3 12.7 21a2 2 0 0 1-2.8 0L3 14.1V3.5h10.6l6.9 6.9a2 2 0 0 1 0 2.9Z"/><circle cx="8" cy="8" r="1.4"/></svg>',
   door:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V4.5A1.5 1.5 0 0 1 5.5 3h9A1.5 1.5 0 0 1 16 4.5V21"/><path d="M2.5 21h19"/><path d="M12 12.2v.1"/></svg>',
   check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg>',
-  bell:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 1 0-12 0c0 5-2 6.5-2 6.5h16s-2-1.5-2-6.5Z"/><path d="M10.3 19a2 2 0 0 0 3.4 0"/></svg>'
+  bell:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 1 0-12 0c0 5-2 6.5-2 6.5h16s-2-1.5-2-6.5Z"/><path d="M10.3 19a2 2 0 0 0 3.4 0"/></svg>',
+  ics:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="16" rx="2.6"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M12 13.2v4.6M9.7 15.5h4.6"/></svg>'
 };
 
 var TAB_META = {
@@ -510,6 +517,110 @@ function ppm(rec){
 function notesHTML(rec){
   return rec.notes ? '<p class="notes">'+esc(rec.notes)+'</p>' : '';
 }
+/* ============ إضافة المتابعة للتقويم (.ics) ============ */
+var ICS_HOUR = 10;        /* ميعاد المتابعة الافتراضي: 10 الصبح */
+var ICS_ALERT_HOURS = 1;  /* التنبيه قبل الميعاد بساعة */
+
+function icsPad(n){ return (n < 10 ? '0' : '') + n; }
+function icsEsc(s){
+  return String(s == null ? '' : s)
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r?\n/g, '\\n');
+}
+function icsBytes(str){
+  try{ return new TextEncoder().encode(str).length; }catch(e){ return str.length; }
+}
+function icsFold(line){
+  /* RFC 5545: السطر أطول من 75 بايت يتقسم، ومفيش حرف عربي يتقطع نصين */
+  if(icsBytes(line) <= 73) return line;
+  var out = '', cur = '', curLen = 0, first = true;
+  for(var i = 0; i < line.length; i++){
+    var ch = line.charAt(i);
+    var l = icsBytes(ch);
+    var limit = first ? 73 : 72;
+    if(curLen + l > limit){
+      out += (first ? '' : ' ') + cur + '\r\n';
+      first = false; cur = ''; curLen = 0;
+    }
+    cur += ch; curLen += l;
+  }
+  return out + (first ? '' : ' ') + cur;
+}
+function icsDate(dateStr, hh, mm){
+  var p = String(dateStr || '').split('-');
+  if(p.length !== 3) return '';
+  return p[0] + icsPad(+p[1]) + icsPad(+p[2]) + 'T' + icsPad(hh) + icsPad(mm) + '00';
+}
+function icsStamp(){
+  var d = new Date();
+  return d.getUTCFullYear() + icsPad(d.getUTCMonth() + 1) + icsPad(d.getUTCDate())
+    + 'T' + icsPad(d.getUTCHours()) + icsPad(d.getUTCMinutes()) + icsPad(d.getUTCSeconds()) + 'Z';
+}
+function icsFor(c){
+  var date = String(c.nextFollow || '');
+  var title = 'متابعة: ' + (c.name || 'عميل') + (c.wants ? ' — ' + c.wants : '');
+  var desc = [];
+  if(c.phone) desc.push('موبايل: ' + c.phone);
+  if(c.wants) desc.push('بيدور على: ' + c.wants);
+  if(c.notes) desc.push(c.notes);
+  var lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//CRM Mazen//CRM Mazen//AR',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    'UID:' + String(c.id || 'client') + '-' + date.replace(/-/g, '') + '@crm-mazen',
+    'DTSTAMP:' + icsStamp(),
+    'DTSTART:' + icsDate(date, ICS_HOUR, 0),
+    'DTEND:' + icsDate(date, ICS_HOUR, 30),
+    'SUMMARY:' + icsEsc(title),
+    'DESCRIPTION:' + icsEsc(desc.join('\n')),
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:' + icsEsc(title),
+    'TRIGGER:-PT' + ICS_ALERT_HOURS + 'H',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ];
+  return lines.map(icsFold).join('\r\n') + '\r\n';
+}
+function icsFileName(c){
+  return 'followup-' + String(c.nextFollow || todayISO()) + '.ics';
+}
+function downloadIcs(c){
+  if(!c || !c.nextFollow){ toast('مفيش تاريخ متابعة'); return; }
+  var name = icsFileName(c);
+  var text = icsFor(c);
+  try{
+    var blob = new Blob([text], {type:'text/calendar;charset=utf-8'});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = name; a.rel = 'noopener';
+    document.body.appendChild(a); a.click();
+    setTimeout(function(){ document.body.removeChild(a); URL.revokeObjectURL(url); }, 1500);
+    toast('افتح الملف عشان يتحفظ في التقويم');
+  }catch(e){
+    try{
+      location.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(text);
+      toast('افتح الملف عشان يتحفظ في التقويم');
+    }catch(e2){ toast('التنزيل مش شغال على المتصفح ده'); }
+  }
+}
+function offerIcs(c){
+  if(!c || !c.nextFollow) return;
+  askConfirm({
+    title: 'أضف المتابعة للتقويم',
+    text: 'متابعة «' + (c.name || 'عميل') + '» يوم ' + fmtDate(c.nextFollow) + ' الساعة ' + ICS_HOUR + '، والتنبيه قبلها بساعة.',
+    ok: 'أضف للتقويم',
+    danger: false,
+    onYes: function(){ downloadIcs(c); }
+  });
+}
+
 function clientCard(c){
   var fm = followMeta(c);
   var rows = '';
@@ -524,6 +635,7 @@ function clientCard(c){
     + (tags.length ? '<div class="tags">'+tags.join('')+'</div>' : '')+'</div>'+badge(c.status)+'</div>'
     + (rows ? '<div class="rows">'+rows+'</div>' : '')
     + (fm ? '<div class="follow '+fm.cls+'">'+fm.icon+'<span>'+fm.label+'</span></div>' : '')
+    + (c.nextFollow ? '<div class="ics-row"><button class="btn-ics" data-act="ics" data-id="'+esc(c.id)+'" type="button">'+ICON.ics+'أضف للتقويم</button></div>' : '')
     + notesHTML(c) + '</article>';
 }
 function landCard(l){
@@ -573,7 +685,8 @@ function followRow(c){
     + '<span class="follow follow-pill '+(late?'late':'today')+'">'+ICON.bell+'<span>'+when+'</span></span></div>'
     + (c.notes ? '<p class="notes">'+esc(c.notes)+'</p>' : '')
     + '<div class="follow-foot"><span class="follow-when">'+(c.lastContact ? ('آخر تواصل ' + fmtDate(c.lastContact)) : 'مفيش تواصل مسجل')+'</span>'
-    + '<button class="btn-done" data-act="done" data-id="'+esc(c.id)+'" type="button">'+ICON.check+'تم التواصل</button></div>'
+    + '<span class="foot-btns"><button class="btn-ics btn-ics-icon" data-act="ics" data-id="'+esc(c.id)+'" type="button" aria-label="أضف للتقويم" title="أضف للتقويم">'+ICON.ics+'</button>'
+    + '<button class="btn-done" data-act="done" data-id="'+esc(c.id)+'" type="button">'+ICON.check+'تم التواصل</button></span></div>'
     + '</article>';
 }
 function emptyHTML(){
@@ -779,6 +892,7 @@ function collect(kind){
 
 function saveForm(kind, rec){
   var data = collect(kind);
+  var prevFollow = rec ? rec.nextFollow : '';
   var form = FORMS[kind];
   var missing = form.fields.filter(function(f){ return f.req && !data[f.k]; })[0];
   var err = $('#formErr');
@@ -801,6 +915,12 @@ function saveForm(kind, rec){
   }
   save(); closeOverlay('sheet'); renderAll();
   toast(rec ? 'تم تحديث البيانات' : 'تمت الإضافة');
+  if(kind === 'clients'){
+    var saved = rec || db.clients[db.clients.length - 1];
+    if(saved && saved.nextFollow && saved.nextFollow !== prevFollow){
+      setTimeout(function(){ offerIcs(saved); }, 380);
+    }
+  }
 }
 
 function deleteRecord(kind, rec){
@@ -954,6 +1074,14 @@ function wire(){
         save(); renderAll();
         toast('تم التواصل · المتابعة الجاية ' + fmtDate(c.nextFollow));
       }
+      return;
+    }
+    var icsBtn = e.target.closest('[data-act="ics"]');
+    if(icsBtn){
+      e.stopPropagation();
+      var iid = icsBtn.getAttribute('data-id');
+      var cc = db.clients.filter(function(x){ return x.id === iid; })[0];
+      if(cc) downloadIcs(cc);
       return;
     }
     var card = e.target.closest('.card');
