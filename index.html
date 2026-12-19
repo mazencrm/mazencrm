@@ -357,10 +357,10 @@ var APP_SUB  = 'إدارة العملاء والوحدات';
 
 /* ============ التخزين ============ */
 var KEY = 'mazen.crm.v1';
-var C_STATUS = ['جديد','بيتابع','متفاوض','قفل','ضايع'];
+var C_STATUS = ['جديد','بيتابع','متفاوض','تم البيع'];
 var P_STATUS = ['متاح','محجوز','مباع'];
-var C_SRC = ['فيسبوك','واتساب','توصية','معرض'];
-var C_WANT = ['أرض','وحدة','الاتنين'];
+var C_SRC = ['إعلانات فيسبوك','واتساب','الشركة'];
+var C_WANT = ['أرض','شقة','فيلا','دوبلكس','روف'];
 var U_TYPE = ['شقة','دوبلكس','فيلا','أرض','محل','إداري','شقة بيزمنت','روف'];
 var U_PLAN = ['كاش','تقسيط'];
 
@@ -427,7 +427,7 @@ var TAB_META = {
 };
 
 function badgeClass(status){
-  var m = {'متاح':'b-available','محجوز':'b-reserved','مباع':'b-sold','جديد':'b-new','بيتابع':'b-follow','متفاوض':'b-nego','قفل':'b-closed','ضايع':'b-lost'};
+  var m = {'متاح':'b-available','محجوز':'b-reserved','مباع':'b-sold','جديد':'b-new','بيتابع':'b-follow','متفاوض':'b-nego','قفل':'b-closed','ضايع':'b-lost','تم البيع':'b-sold'};
   return m[status] || '';
 }
 function badge(status){
@@ -645,9 +645,9 @@ var FORMS = {
       {k:'name', l:'الاسم', t:'text', req:true, ph:'اسم العميل', full:true},
       {k:'phone', l:'الموبايل', t:'tel', ph:'01xxxxxxxxx', mode:'tel'},
       {k:'budget', l:'الميزانية (ج.م)', t:'number', ph:'مثال: 2500000', mode:'numeric'},
-      {k:'wants', l:'بيدور على', t:'select', o:C_WANT},
-      {k:'source', l:'المصدر', t:'select', o:C_SRC},
-      {k:'status', l:'الحالة', t:'select', o:C_STATUS},
+      {k:'wants', l:'بيدور على', t:'select', o:C_WANT, keepExisting:true},
+      {k:'source', l:'المصدر', t:'select', o:C_SRC, keepExisting:true},
+      {k:'status', l:'الحالة', t:'select', o:C_STATUS, keepExisting:true},
       {k:'lastContact', l:'آخر تواصل', t:'date'},
       {k:'nextFollow', l:'المتابعة الجاية', t:'date', full:true},
       {k:'notes', l:'ملاحظات', t:'textarea', full:true, ph:'مثلاً: عايز أرض على طريق مصر إسكندرية، مستعجل'}
