@@ -1,0 +1,267 @@
+/**
+ * mazencrm-push — Web Push for the CRM Mazen app.
+ *
+ * Routes (all JSON, CORS limited to the GitHub Pages origin):
+ *   POST /subscribe  {device, sub:{endpoint, keys:{p256dh, auth}}}  register/replace a device
+ *   POST /sync       {device, followups:[{id, name, dueAt}]}        replace this device's follow-ups
+ *   POST /test       {device}                                       send one test push now
+ *   GET  /pending?k=<device>                                        what the service worker should show
+ *   POST /unsubscribe{device}                                       forget a device
+ *
+ * A scheduled trigger runs every minute, sends a "tickle" push for anything due,
+ * and the service worker fetches /pending to get the client names.
+ */
+
+const APP_ORIGIN = 'https://mazencrm.github.io';
+const ALERT_LEAD_MS = 60 * 60 * 1000; // notify one hour before the follow-up
+
+const CORS = {
+  'Access-Control-Allow-Origin': APP_ORIGIN,
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Max-Age': '86400',
+  'Vary': 'Origin',
+};
+
+function json(obj, status) {
+  return new Response(JSON.stringify(obj), {
+    status: status || 200,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS },
+  });
+}
+
+function bad(msg, status) {
+  return json({ ok: false, error: msg }, status || 400);
+}
+
+/* ---------- base64url ---------- */
+function b64urlFromBytes(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function b64urlFromString(str) {
+  return b64urlFromBytes(new TextEncoder().encode(str));
+}
+function bytesFromB64url(s) {
+  const pad = s.length % 4 ? '='.repeat(4 - (s.length % 4)) : '';
+  const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + pad);
+  const out = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+  return out;
+}
+
+/* ---------- VAPID (ES256 JWT) ---------- */
+async function vapidKey(env) {
+  const pub = bytesFromB64url(env.VAPID_PUBLIC); // 65 bytes: 0x04 || X || Y
+  const d = bytesFromB64url(env.VAPID_PRIVATE);  // 32 bytes
+  const jwk = {
+    kty: 'EC',
+    crv: 'P-256',
+    d: b64urlFromBytes(d),
+    x: b64urlFromBytes(pub.slice(1, 33)),
+    y: b64urlFromBytes(pub.slice(33, 65)),
+    ext: true,
+  };
+  return crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+}
+
+async function vapidAuth(endpoint, env) {
+  const aud = new URL(endpoint).origin;
+  const header = b64urlFromString(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
+  const payload = b64urlFromString(JSON.stringify({
+    aud,
+    exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60,
+    sub: env.VAPID_SUBJECT,
+  }));
+  const signingInput = header + '.' + payload;
+  const key = await vapidKey(env);
+  const sig = await crypto.subtle.sign(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    key,
+    new TextEncoder().encode(signingInput)
+  );
+  return 'vapid t=' + signingInput + '.' + b64urlFromBytes(new Uint8Array(sig)) + ', k=' + env.VAPID_PUBLIC;
+}
+
+/* ---------- push send (no payload: the service worker fetches the details) ---------- */
+async function sendPush(row, env) {
+  const auth = await vapidAuth(row.endpoint, env);
+  const res = await fetch(row.endpoint, {
+    method: 'POST',
+    headers: {
+      'Authorization': auth,
+      'TTL': '3600',
+      'Urgency': 'normal',
+    },
+  });
+  return res;
+}
+
+/* ---------- helpers ---------- */
+function isDeviceId(s) {
+  return typeof s === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(s);
+}
+
+async function readJson(req) {
+  try {
+    const t = await req.text();
+    if (!t) return null;
+    return JSON.parse(t);
+  } catch (e) {
+    return null;
+  }
+}
+
+/* ---------- handlers ---------- */
+async function handleSubscribe(req, env) {
+  const body = await readJson(req);
+  if (!body || !isDeviceId(body.device)) return bad('device');
+  const sub = body.sub || {};
+  const endpoint = String(sub.endpoint || '');
+  const p256dh = String((sub.keys && sub.keys.p256dh) || '');
+  const auth = String((sub.keys && sub.keys.auth) || '');
+  if (!/^https:\/\//.test(endpoint) || !p256dh || !auth) return bad('subscription');
+  if (endpoint.length > 900 || p256dh.length > 200 || auth.length > 100) return bad('subscription too long');
+
+  await env.DB.prepare(
+    `INSERT INTO devices (device, endpoint, p256dh, auth, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT(device) DO UPDATE SET endpoint = ?2, p256dh = ?3, auth = ?4, updated_at = ?5`
+  ).bind(body.device, endpoint, p256dh, auth, Date.now()).run();
+
+  return json({ ok: true });
+}
+
+async function handleUnsubscribe(req, env) {
+  const body = await readJson(req);
+  if (!body || !isDeviceId(body.device)) return bad('device');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM followups WHERE device = ?1').bind(body.device),
+    env.DB.prepare('DELETE FROM devices WHERE device = ?1').bind(body.device),
+  ]);
+  return json({ ok: true });
+}
+
+async function handleSync(req, env) {
+  const body = await readJson(req);
+  if (!body || !isDeviceId(body.device)) return bad('device');
+  const list = Array.isArray(body.followups) ? body.followups : [];
+  if (list.length > 2000) return bad('too many');
+
+  const now = Date.now();
+  const stmts = [env.DB.prepare('DELETE FROM followups WHERE device = ?1').bind(body.device)];
+  for (const item of list) {
+    if (!item) continue;
+    const id = String(item.id || '').slice(0, 64);
+    const name = String(item.name || '').slice(0, 120);
+    const dueAt = Number(item.dueAt);
+    if (!id || !isFinite(dueAt) || dueAt <= 0) continue;
+    stmts.push(
+      env.DB.prepare(
+        `INSERT INTO followups (id, device, name, due_at, notify_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET name = ?3, due_at = ?4, notify_at = ?5, updated_at = ?6`
+      ).bind(id, body.device, name, dueAt, dueAt - ALERT_LEAD_MS, now)
+    );
+  }
+  await env.DB.batch(stmts);
+  return json({ ok: true, count: stmts.length - 1 });
+}
+
+async function handlePending(url, env) {
+  const device = url.searchParams.get('k') || '';
+  if (!isDeviceId(device)) return bad('device');
+  const now = Date.now();
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, due_at FROM followups
+     WHERE device = ?1 AND sent_at IS NOT NULL AND shown_at IS NULL
+     ORDER BY due_at ASC LIMIT 20`
+  ).bind(device).all();
+
+  if (results && results.length) {
+    const stmts = results.map((r) =>
+      env.DB.prepare('UPDATE followups SET shown_at = ?1 WHERE id = ?2').bind(now, r.id)
+    );
+    await env.DB.batch(stmts);
+  }
+  return json({ ok: true, items: (results || []).map((r) => ({ name: r.name, dueAt: r.due_at })) });
+}
+
+async function handleTest(req, env) {
+  const body = await readJson(req);
+  if (!body || !isDeviceId(body.device)) return bad('device');
+  const row = await env.DB.prepare(
+    'SELECT endpoint, p256dh, auth FROM devices WHERE device = ?1'
+  ).bind(body.device).first();
+  if (!row) return bad('no device', 404);
+  try {
+    const res = await sendPush(row, env);
+    return json({ ok: res.ok, status: res.status });
+  } catch (e) {
+    return json({ ok: false, error: String(e && e.message ? e.message : e) }, 502);
+  }
+}
+
+/* ---------- scheduled: send the tickles ---------- */
+async function runDue(env) {
+  const now = Date.now();
+  const { results } = await env.DB.prepare(
+    `SELECT f.id, f.name, f.due_at, d.device, d.endpoint, d.p256dh, d.auth
+     FROM followups f JOIN devices d ON d.device = f.device
+     WHERE f.notify_at <= ?1 AND f.sent_at IS NULL
+     ORDER BY f.notify_at ASC LIMIT 50`
+  ).bind(now).all();
+
+  if (!results || !results.length) return { sent: 0 };
+
+  const dead = [];
+  let sent = 0;
+  for (const row of results) {
+    try {
+      const res = await sendPush(row, env);
+      if (res.status === 404 || res.status === 410) {
+        dead.push(row.device);
+        await env.DB.prepare('DELETE FROM followups WHERE device = ?1').bind(row.device).run();
+        await env.DB.prepare('DELETE FROM devices WHERE device = ?1').bind(row.device).run();
+      } else {
+        sent++;
+        await env.DB.prepare('UPDATE followups SET sent_at = ?1 WHERE id = ?2').bind(now, row.id).run();
+      }
+    } catch (e) {
+      // leave it unsent; the next run retries
+    }
+  }
+  return { sent, dead: dead.length };
+}
+
+/* ---------- entry ---------- */
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS });
+    }
+
+    if (request.method === 'POST') {
+      switch (url.pathname) {
+        case '/subscribe': return handleSubscribe(request, env);
+        case '/unsubscribe': return handleUnsubscribe(request, env);
+        case '/sync': return handleSync(request, env);
+        case '/test': return handleTest(request, env);
+      }
+    }
+
+    if (request.method === 'GET') {
+      if (url.pathname === '/pending') return handlePending(url, env);
+      if (url.pathname === '/health') return json({ ok: true, at: Date.now() });
+    }
+
+    return bad('not found', 404);
+  },
+
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runDue(env));
+  },
+};
