@@ -411,6 +411,15 @@ function isoToDate(iso){ var p = String(iso||'').split('-'); if(p.length!==3) re
 function daysBetween(a,b){ var da = isoToDate(a), dbb = isoToDate(b); if(!da||!dbb) return 0; return Math.round((dbb-da)/86400000); }
 function addDays(iso, n){ var d = isoToDate(iso) || new Date(); d.setDate(d.getDate()+n); return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate()); }
 function fmtDate(iso){ var d = isoToDate(iso); return d ? pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear() : ''; }
+function fmtTime(v){
+  var m = /^(\d{1,2}):(\d{2})/.exec(String(v || ''));
+  if(!m) return '';
+  var h = +m[1], mi = +m[2];
+  if(h > 23 || mi > 59) return '';
+  return pad2(h)+':'+pad2(mi);
+}
+function fmtDateTime(d, t){ var tt = fmtTime(t); return fmtDate(d) + (tt ? ' · ' + tt : ''); }
+function nowHM(){ var d = new Date(); return pad2(d.getHours())+':'+pad2(d.getMinutes()); }
 function telHref(p){ var s = String(p||'').replace(/[^\d+]/g,''); if(!s) return ''; if(s.indexOf('00')===0) s = '+'+s.slice(2); return 'tel:'+s; }
 
 var ICON = {
@@ -450,10 +459,11 @@ function dayWord(n){
 function followMeta(c){
   if(!c.nextFollow) return null;
   var d = daysBetween(todayISO(), c.nextFollow);
-  if(d < 0) return {cls:'late', label:'متابعة متأخرة ' + dayWord(Math.abs(d)), icon:ICON.bell};
-  if(d === 0) return {cls:'today', label:'متابعة النهاردة', icon:ICON.bell};
-  if(d === 1) return {cls:'later', label:'متابعة بكرة', icon:ICON.cal};
-  return {cls:'later', label:'متابعة بعد ' + dayWord(d), icon:ICON.cal};
+  var tl = ' · ' + followTime(c).label;
+  if(d < 0) return {cls:'late', label:'متابعة متأخرة ' + dayWord(Math.abs(d)) + tl, icon:ICON.bell};
+  if(d === 0) return {cls:'today', label:'متابعة النهاردة' + tl, icon:ICON.bell};
+  if(d === 1) return {cls:'later', label:'متابعة بكرة' + tl, icon:ICON.cal};
+  return {cls:'later', label:'متابعة بعد ' + dayWord(d) + tl, icon:ICON.cal};
 }
 function overdueCount(){
   var t = todayISO();
@@ -518,8 +528,8 @@ function notesHTML(rec){
   return rec.notes ? '<p class="notes">'+esc(rec.notes)+'</p>' : '';
 }
 /* ============ إضافة المتابعة للتقويم (.ics) ============ */
-var ICS_HOUR = 10;        /* ميعاد المتابعة الافتراضي: 10 الصبح */
-var ICS_ALERT_HOURS = 1;  /* التنبيه قبل الميعاد بساعة */
+var ICS_DEF_TIME = '10:00'; /* الميعاد الافتراضي لو العميل مش محدد ساعة */
+var ICS_ALERT_HOURS = 1;    /* التنبيه قبل الميعاد بساعة */
 
 function icsPad(n){ return (n < 10 ? '0' : '') + n; }
 function icsEsc(s){
@@ -548,10 +558,16 @@ function icsFold(line){
   }
   return out + (first ? '' : ' ') + cur;
 }
-function icsDate(dateStr, hh, mm){
-  var p = String(dateStr || '').split('-');
-  if(p.length !== 3) return '';
-  return p[0] + icsPad(+p[1]) + icsPad(+p[2]) + 'T' + icsPad(hh) + icsPad(mm) + '00';
+function icsDT(d){
+  return d.getFullYear() + icsPad(d.getMonth() + 1) + icsPad(d.getDate())
+    + 'T' + icsPad(d.getHours()) + icsPad(d.getMinutes()) + '00';
+}
+function followTime(c){
+  var m = /^(\d{1,2}):(\d{2})/.exec(String((c && c.nextFollowTime) || ''));
+  if(!m) m = /^(\d{1,2}):(\d{2})/.exec(ICS_DEF_TIME);
+  var h = +m[1], mi = +m[2];
+  if(h > 23 || mi > 59){ h = 10; mi = 0; }
+  return {h: h, m: mi, label: icsPad(h) + ':' + icsPad(mi)};
 }
 function icsStamp(){
   var d = new Date();
@@ -560,11 +576,16 @@ function icsStamp(){
 }
 function icsFor(c){
   var date = String(c.nextFollow || '');
+  var p = date.split('-');
+  var tm = followTime(c);
+  var start = new Date(+p[0], (+p[1]) - 1, +p[2], tm.h, tm.m, 0);
+  var end = new Date(start.getTime() + 30 * 60000);
   var title = 'متابعة: ' + (c.name || 'عميل') + (c.wants ? ' — ' + c.wants : '');
   var desc = [];
   if(c.phone) desc.push('موبايل: ' + c.phone);
   if(c.wants) desc.push('بيدور على: ' + c.wants);
   if(c.notes) desc.push(c.notes);
+  desc.push('الوقت محلي (بتوقيت جهازك).');
   var lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -574,8 +595,8 @@ function icsFor(c){
     'BEGIN:VEVENT',
     'UID:' + String(c.id || 'client') + '-' + date.replace(/-/g, '') + '@crm-mazen',
     'DTSTAMP:' + icsStamp(),
-    'DTSTART:' + icsDate(date, ICS_HOUR, 0),
-    'DTEND:' + icsDate(date, ICS_HOUR, 30),
+    'DTSTART:' + icsDT(start),
+    'DTEND:' + icsDT(end),
     'SUMMARY:' + icsEsc(title),
     'DESCRIPTION:' + icsEsc(desc.join('\n')),
     'BEGIN:VALARM',
@@ -614,7 +635,7 @@ function offerIcs(c){
   if(!c || !c.nextFollow) return;
   askConfirm({
     title: 'أضف المتابعة للتقويم',
-    text: 'متابعة «' + (c.name || 'عميل') + '» يوم ' + fmtDate(c.nextFollow) + ' الساعة ' + ICS_HOUR + '، والتنبيه قبلها بساعة.',
+    text: 'متابعة «' + (c.name || 'عميل') + '» يوم ' + fmtDate(c.nextFollow) + ' الساعة ' + followTime(c).label + '، والتنبيه قبلها بساعة.',
     ok: 'أضف للتقويم',
     danger: false,
     onYes: function(){ downloadIcs(c); }
@@ -626,7 +647,7 @@ function clientCard(c){
   var rows = '';
   if(c.phone) rows += '<div class="row">'+ICON.phone+'<a href="'+esc(telHref(c.phone))+'" data-tap="call">'+esc(c.phone)+'</a></div>';
   if(num(c.budget) > 0) rows += '<div class="row">'+ICON.money+'<span class="k">الميزانية</span><strong>'+money(c.budget)+'</strong></div>';
-  if(c.lastContact) rows += '<div class="row">'+ICON.cal+'<span class="k">آخر تواصل</span><span>'+fmtDate(c.lastContact)+'</span></div>';
+  if(c.lastContact) rows += '<div class="row">'+ICON.cal+'<span class="k">آخر تواصل</span><span>'+fmtDateTime(c.lastContact, c.lastContactTime)+'</span></div>';
   var tags = [];
   if(c.wants) tags.push('<span class="tag">بيدور على: '+esc(c.wants)+'</span>');
   if(c.source) tags.push('<span class="tag">من: '+esc(c.source)+'</span>');
@@ -684,7 +705,7 @@ function followRow(c){
     + '<p class="card-sub">'+(c.phone ? esc(c.phone) : 'بدون رقم')+(c.wants ? ' · بيدور على ' + esc(c.wants) : '')+'</p></div>'
     + '<span class="follow follow-pill '+(late?'late':'today')+'">'+ICON.bell+'<span>'+when+'</span></span></div>'
     + (c.notes ? '<p class="notes">'+esc(c.notes)+'</p>' : '')
-    + '<div class="follow-foot"><span class="follow-when">'+(c.lastContact ? ('آخر تواصل ' + fmtDate(c.lastContact)) : 'مفيش تواصل مسجل')+'</span>'
+    + '<div class="follow-foot"><span class="follow-when">'+(c.lastContact ? ('آخر تواصل ' + fmtDateTime(c.lastContact, c.lastContactTime)) : 'مفيش تواصل مسجل')+'</span>'
     + '<span class="foot-btns"><button class="btn-ics btn-ics-icon" data-act="ics" data-id="'+esc(c.id)+'" type="button" aria-label="أضف للتقويم" title="أضف للتقويم">'+ICON.ics+'</button>'
     + '<button class="btn-done" data-act="done" data-id="'+esc(c.id)+'" type="button">'+ICON.check+'تم التواصل</button></span></div>'
     + '</article>';
@@ -762,7 +783,9 @@ var FORMS = {
       {k:'source', l:'المصدر', t:'select', o:C_SRC, keepExisting:true},
       {k:'status', l:'الحالة', t:'select', o:C_STATUS, keepExisting:true},
       {k:'lastContact', l:'آخر تواصل', t:'date'},
-      {k:'nextFollow', l:'المتابعة الجاية', t:'date', full:true},
+      {k:'lastContactTime', l:'ساعة آخر تواصل', t:'time'},
+      {k:'nextFollow', l:'المتابعة الجاية', t:'date'},
+      {k:'nextFollowTime', l:'ساعة المتابعة', t:'time', defIf:'nextFollow', def:'10:00'},
       {k:'notes', l:'ملاحظات', t:'textarea', full:true, ph:'مثلاً: عايز أرض على طريق مصر إسكندرية، مستعجل'}
     ]
   },
@@ -805,6 +828,7 @@ var FORMS = {
 function fieldHTML(f, rec){
   var v = rec ? rec[f.k] : '';
   if(v == null) v = '';
+  if(!v && f.t === 'time' && f.defIf && rec && rec[f.defIf]) v = f.def || '';
   var id = 'f_'+f.k;
   var label = '<label for="'+id+'">'+esc(f.l)+(f.req?' <span class="req">*</span>':'')+'</label>';
   var input;
@@ -1069,7 +1093,9 @@ function wire(){
       var c = db.clients.filter(function(x){ return x.id === cid; })[0];
       if(c){
         c.lastContact = todayISO();
+        c.lastContactTime = nowHM();
         c.nextFollow = addDays(todayISO(), 7);
+        c.nextFollowTime = c.nextFollowTime || ICS_DEF_TIME;
         c.updatedAt = new Date().toISOString();
         save(); renderAll();
         toast('تم التواصل · المتابعة الجاية ' + fmtDate(c.nextFollow));
