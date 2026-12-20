@@ -88,9 +88,12 @@ def main():
     ap.add_argument("--slug", required=True, help="مسار لاتيني قصير للحروف والأرقام والشرطة، مثال: elrahma")
     ap.add_argument("--logo", required=True, help="ملف اللوجو (PNG أو JPG)")
     ap.add_argument("--phone", default="", help="رقم واتساب المكتب (اختياري)")
+    ap.add_argument("--units-label", default="وحدات المكتب",
+                    help="اسم قسم وحدات المكتب كما يظهر في شريط التنقل (افتراضي: وحدات المكتب)")
     ap.add_argument("--push-worker", required=True,
                     help="عنوان سيرفر الإشعارات الخاص بالمكتب، مثال: https://crm-elrahma.xxx.workers.dev")
     ap.add_argument("--out", default="", help="مجلد الناتج (افتراضي clients/<slug>)")
+    ap.add_argument("--sw-version", default="v17", help="إصدار كاش الـservice worker (ارفعه لما ملفات النسخة تتغير)")
     args = ap.parse_args()
 
     name = " ".join(args.name.split())
@@ -174,8 +177,16 @@ def main():
     html = patch(html, old_lock, new_lock, "شاشة البداية")
 
     html = patch(html, "var APP_NAME = 'CRM Mazen';", "var APP_NAME = '%s';" % name, "APP_NAME")
+    html = patch(html, '<meta name="application-name" content="CRM Mazen">',
+                 '<meta name="application-name" content="%s">' % name, "اسم التطبيق في الميتا")
+    html = patch(html, '<div class="splash-maz">MAZEN</div>',
+                 '<div class="splash-maz">%s</div>' % name, "اسم المكتب في شاشة البداية")
     html = patch(html, "var PUSH_WORKER = 'https://mazencrm-push.mazentrader144.workers.dev';",
                  "var PUSH_WORKER = '%s';" % push_worker, "سيرفر الإشعارات")
+    html = patch(html, "var UNITS_LABEL_DEFAULT = 'وحدات الرحمة';",
+                 "var UNITS_LABEL_DEFAULT = '%s';" % args.units_label, "اسم قسم الوحدات")
+    html = patch(html, '<span id="navUnitsLbl">وحدات الرحمة</span>',
+                 '<span id="navUnitsLbl">%s</span>' % args.units_label, "اسم قسم الوحدات في الشريط")
     html = patch(html, "var KEY = 'mazen.crm.v1';", "var KEY = 'crm.%s.v1';" % args.slug, "مفتاح التخزين")
     html = patch(html, "var DEVICE_KEY = 'mazen.crm.device';",
                  "var DEVICE_KEY = 'crm.%s.device';" % args.slug, "مفتاح الجهاز")
@@ -194,7 +205,8 @@ def main():
     # ---------- sw.js ----------
     with open(src_sw, encoding="utf-8") as f:
         sw = f.read()
-    sw = patch(sw, "const CACHE = 'crm-mazen-v17';", "const CACHE = 'crm-%s-v17';" % args.slug, "اسم الكاش")
+    sw = patch(sw, "/* CRM Mazen service worker */", "/* %s - service worker */" % name, "تعليق الـSW")
+    sw = patch(sw, "const CACHE = 'crm-mazen-v17';", "const CACHE = 'crm-%s-%s';" % (args.slug, args.sw_version), "اسم الكاش")
     sw = patch(sw, "const PUSH_WORKER = 'https://mazencrm-push.mazentrader144.workers.dev';",
                "const PUSH_WORKER = '%s';" % push_worker, "سيرفر الإشعارات في الـSW")
     with open(os.path.join(out_abs, "sw.js"), "w", encoding="utf-8") as f:
@@ -204,7 +216,7 @@ def main():
     with open(os.path.join(out_abs, "README.md"), "w", encoding="utf-8") as f:
         f.write(
             "# %s\n\n"
-            "نسخة CRM Mazen الخاصة بـ **%s**.\n\n"
+            "نسخة تطبيق **%s**.\n\n"
             "- المسار: `clients/%s/`\n"
             "- اسم المكتب في الـmanifest: %s\n"
             "- مفتاح التخزين: `crm.%s.v1` (منفصل عن أي نسخة تانية)\n"
