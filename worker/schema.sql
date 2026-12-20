@@ -36,3 +36,13 @@ CREATE TABLE IF NOT EXISTS admin_attempts (
   fails         INTEGER NOT NULL DEFAULT 0,
   blocked_until INTEGER NOT NULL DEFAULT 0
 );
+
+-- أكواد التفعيل: كود لكل مكتب، مربوط بجهاز واحد
+CREATE TABLE IF NOT EXISTS licenses (
+  key          TEXT PRIMARY KEY,
+  code         TEXT NOT NULL,
+  device_id    TEXT,
+  activated_at INTEGER NOT NULL DEFAULT 0,
+  revoked      INTEGER NOT NULL DEFAULT 0,
+  updated_at   INTEGER NOT NULL
+);

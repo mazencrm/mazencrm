@@ -121,6 +121,102 @@ async function readJson(req) {
   }
 }
 
+/* ---------- أكواد التفعيل (جهاز واحد لكل مكتب) ---------- */
+function licenseCode() {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 8; i++) {
+    if (i === 4) out += '-';
+    out += abc[Math.floor(Math.random() * abc.length)];
+  }
+  return out;
+}
+function maskDevice(d) {
+  const v = String(d || '');
+  return v ? (v.slice(0, 6) + '…') : '';
+}
+async function handleLicenseActivate(request, env) {
+  const body = await readJson(request);
+  const key = String((body && body.key) || '').trim();
+  const code = String((body && body.code) || '').trim().toUpperCase();
+  const device = String((body && body.device) || '').trim();
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return bad('key');
+  if (!/^[A-Z0-9-]{6,20}$/.test(code)) return json({ ok: false, error: 'bad_code', message: 'الكود غلط' }, 401);
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(device)) return bad('device');
+
+  const row = await env.DB.prepare('SELECT code, device_id, revoked FROM licenses WHERE key = ?1').bind(key).first();
+  if (!row) return json({ ok: false, error: 'no_license', message: 'مفيش كود تفعيل للنسخة دي' }, 404);
+  if (String(row.code).toUpperCase() !== code) {
+    return json({ ok: false, error: 'bad_code', message: 'الكود غلط' }, 401);
+  }
+  if (Number(row.revoked)) {
+    return json({ ok: false, error: 'revoked', message: 'التفعيل ده ملغي. كلم مزوون.' }, 403);
+  }
+  const bound = row.device_id ? String(row.device_id) : '';
+  const now = Date.now();
+  if (!bound) {
+    await env.DB.prepare(
+      'UPDATE licenses SET device_id = ?1, activated_at = ?2, updated_at = ?2 WHERE key = ?3'
+    ).bind(device, now, key).run();
+    return json({ ok: true, state: 'activated', activatedAt: now });
+  }
+  if (bound === device) return json({ ok: true, state: 'activated' });
+  return json({
+    ok: false, error: 'device_taken',
+    message: 'الكود ده متسجل على جهاز تاني. لو غيرت موبايلك كلم مزوون.',
+  }, 409);
+}
+async function handleLicenseStatus(env, url) {
+  const key = String(url.searchParams.get('k') || '').trim();
+  const device = String(url.searchParams.get('d') || '').trim();
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return bad('key');
+  const row = await env.DB.prepare('SELECT code, device_id, activated_at, revoked FROM licenses WHERE key = ?1').bind(key).first();
+  if (!row) return json({ ok: true, state: 'none' });
+  if (Number(row.revoked)) return json({ ok: true, state: 'revoked' });
+  const bound = row.device_id ? String(row.device_id) : '';
+  if (!bound) return json({ ok: true, state: 'unbound' });
+  if (device && bound === device) {
+    return json({ ok: true, state: 'activated', activatedAt: Number(row.activated_at) || 0 });
+  }
+  return json({ ok: true, state: 'device_other' });
+}
+async function handleAdminLicense(request, env, url) {
+  const gate = await adminGate(request, env, url);
+  if (gate) return gate;
+  const body = await readJson(request);
+  const key = String((body && body.key) || '').trim();
+  const action = String((body && body.action) || '').trim();
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return bad('key');
+  const now = Date.now();
+  const row = await env.DB.prepare('SELECT code FROM licenses WHERE key = ?1').bind(key).first();
+  if (action === 'new_code') {
+    const code = licenseCode();
+    await env.DB.prepare(
+      'INSERT INTO licenses (key, code, device_id, activated_at, revoked, updated_at) VALUES (?1, ?2, NULL, 0, 0, ?3) ' +
+      'ON CONFLICT(key) DO UPDATE SET code = ?2, device_id = NULL, activated_at = 0, revoked = 0, updated_at = ?3'
+    ).bind(key, code, now).run();
+    return json({ ok: true, key: key, code: code, state: 'unbound' });
+  }
+  if (!row) return json({ ok: false, error: 'no_license' }, 404);
+  if (action === 'unbind') {
+    await env.DB.prepare('UPDATE licenses SET device_id = NULL, updated_at = ?1 WHERE key = ?2').bind(now, key).run();
+    return json({ ok: true, key: key, state: 'unbound' });
+  }
+  if (action === 'revoke') {
+    await env.DB.prepare('UPDATE licenses SET revoked = 1, updated_at = ?1 WHERE key = ?2').bind(now, key).run();
+    return json({ ok: true, key: key, state: 'revoked' });
+  }
+  if (action === 'reactivate') {
+    await env.DB.prepare('UPDATE licenses SET revoked = 0, device_id = NULL, activated_at = 0, updated_at = ?1 WHERE key = ?2').bind(now, key).run();
+    return json({ ok: true, key: key, state: 'unbound' });
+  }
+  if (action === 'clear') {
+    await env.DB.prepare('DELETE FROM licenses WHERE key = ?1').bind(key).run();
+    return json({ ok: true, key: key, state: 'none' });
+  }
+  return bad('action');
+}
+
 /* ---------- لوحة متابعة التجارب ---------- */
 const TRIAL_OFFICES = [
   ['hamza', 'حمزة للعقارات'],
@@ -182,14 +278,30 @@ async function handleAdminTrials(request, env, url) {
   const { results } = await env.DB.prepare('SELECT key, start_at FROM trials').all();
   const map = {};
   for (const r of (results || [])) map[r.key] = Number(r.start_at);
+  const lic = {};
+  const lr = await env.DB.prepare('SELECT key, code, device_id, activated_at, revoked FROM licenses').all();
+  for (const r of (lr.results || [])) lic[r.key] = r;
   const now = Date.now();
   const offices = TRIAL_OFFICES.map(function (o) {
     const st = map[o[0]];
-    if (!st) return { key: o[0], name: o[1], startedAt: null, leftMs: null, state: 'not_started' };
-    const left = st + TRIAL_HOURS * 3600000 - now;
+    const L = lic[o[0]] || null;
+    const left = st ? st + TRIAL_HOURS * 3600000 - now : null;
+    let state = 'not_started';
+    if (st) state = left <= 0 ? 'expired' : (left < 12 * 3600000 ? 'soon' : 'active');
+    let licState = 'none';
+    if (L) {
+      if (Number(L.revoked)) licState = 'revoked';
+      else if (L.device_id) licState = 'activated';
+      else licState = 'unbound';
+    }
     return {
-      key: o[0], name: o[1], startedAt: st, leftMs: left,
-      state: left <= 0 ? 'expired' : (left < 12 * 3600000 ? 'soon' : 'active'),
+      key: o[0], name: o[1], startedAt: st || null, leftMs: left, state: state,
+      license: {
+        state: licState,
+        code: L ? String(L.code) : '',
+        device: L ? maskDevice(L.device_id) : '',
+        activatedAt: L ? (Number(L.activated_at) || 0) : 0,
+      },
     };
   });
   return json({ ok: true, now: now, hours: TRIAL_HOURS, offices: offices });
@@ -377,6 +489,8 @@ export default {
         case '/test': return handleTest(request, env);
         case '/trial/start': return handleTrialStart(request, env, null);
         case '/admin/extend': return handleAdminExtend(request, env, null);
+        case '/license/activate': return handleLicenseActivate(request, env);
+        case '/admin/license': return handleAdminLicense(request, env, null);
       }
     }
 
@@ -385,6 +499,7 @@ export default {
       if (url.pathname === '/health') return json({ ok: true, service: 'crm-push', at: Date.now() });
       if (url.pathname === '/trial/start') return handleTrialStart(null, env, url);
       if (url.pathname === '/admin/trials') return handleAdminTrials(request, env, url);
+      if (url.pathname === '/license/status') return handleLicenseStatus(env, url);
     }
 
     return bad('not found', 404);
