@@ -1,0 +1,24 @@
+-- سكيما سيرفر الإشعارات (D1) — نسخة لكل مكتب.
+-- التنفيذ: npx wrangler d1 execute <db> --remote --file worker/schema.sql --config <config>
+
+CREATE TABLE IF NOT EXISTS devices (
+  device     TEXT PRIMARY KEY,
+  endpoint   TEXT NOT NULL,
+  p256dh     TEXT NOT NULL,
+  auth       TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS followups (
+  id         TEXT PRIMARY KEY,
+  device     TEXT NOT NULL,
+  name       TEXT NOT NULL DEFAULT '',
+  due_at     INTEGER NOT NULL,
+  notify_at  INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  sent_at    INTEGER,
+  shown_at   INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_followups_device ON followups(device);
+CREATE INDEX IF NOT EXISTS idx_followups_due ON followups(notify_at) WHERE sent_at IS NULL;

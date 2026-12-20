@@ -12,21 +12,29 @@
  * and the service worker fetches /pending to get the client names.
  */
 
-const APP_ORIGIN = 'https://mazencrm.github.io';
+const DEFAULT_APP_ORIGIN = 'https://mazencrm.github.io';
 const ALERT_LEAD_MS = 60 * 60 * 1000; // notify one hour before the follow-up
 
-const CORS = {
-  'Access-Control-Allow-Origin': APP_ORIGIN,
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-  'Access-Control-Max-Age': '86400',
-  'Vary': 'Origin',
-};
+/* المتغير APP_ORIGIN في wrangler.toml بيحدد مين مسموح له يكلم السيرفر ده.
+   كل نسخة مكتب بتتحط على نفس الـorigin (مسار مختلف)، فالقيمة الافتراضية بتغطي الحالة العادية. */
+let APP_ORIGIN = DEFAULT_APP_ORIGIN;
+function applyEnv(env) {
+  APP_ORIGIN = (env && env.APP_ORIGIN) ? String(env.APP_ORIGIN) : DEFAULT_APP_ORIGIN;
+}
+function corsHeaders() {
+  return {
+    'Access-Control-Allow-Origin': APP_ORIGIN,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Max-Age': '86400',
+    'Vary': 'Origin',
+  };
+}
 
 function json(obj, status) {
   return new Response(JSON.stringify(obj), {
     status: status || 200,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS },
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...corsHeaders() },
   });
 }
 
@@ -238,10 +246,11 @@ async function runDue(env) {
 /* ---------- entry ---------- */
 export default {
   async fetch(request, env, ctx) {
+    applyEnv(env);
     const url = new URL(request.url);
 
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS });
+      return new Response(null, { status: 204, headers: corsHeaders() });
     }
 
     if (request.method === 'POST') {
@@ -255,7 +264,7 @@ export default {
 
     if (request.method === 'GET') {
       if (url.pathname === '/pending') return handlePending(url, env);
-      if (url.pathname === '/health') return json({ ok: true, at: Date.now() });
+      if (url.pathname === '/health') return json({ ok: true, service: 'crm-push', at: Date.now() });
     }
 
     return bad('not found', 404);
