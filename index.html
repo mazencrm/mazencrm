@@ -349,7 +349,7 @@ input,select,textarea{font-family:inherit}
   </button>
   <button class="tab" data-tab="units" type="button">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6.5a1.5 1.5 0 0 1 1.5-1.5h6A1.5 1.5 0 0 1 13 6.5V21"/><path d="M13 10.5h5.5A1.5 1.5 0 0 1 20 12v9"/><path d="M2.5 21h19"/><path d="M7 9h2M7 13h2M7 17h2M16 14h1.5M16 18h1.5"/></svg>
-    <span>وحدات الرحمة</span>
+    <span id="navUnitsLbl">وحدات الرحمة</span>
   </button>
   <button class="tab" data-tab="follows" type="button">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 1 0-12 0c0 5-2 6.5-2 6.5h16s-2-1.5-2-6.5Z"/><path d="M10.3 19a2 2 0 0 0 3.4 0"/></svg>
@@ -399,6 +399,8 @@ input,select,textarea{font-family:inherit}
 var APP_NAME = 'CRM Mazen';
 var APP_SUB  = 'إدارة العملاء والوحدات';
 var APP_VERSION = '2.0';
+/* اسم قسم وحدات المكتب - make-client.py بيغيره لنسخة كل مكتب */
+var UNITS_LABEL_DEFAULT = 'وحدات الرحمة';
 
 /* ============ التخزين ============ */
 var KEY = 'mazen.crm.v1';
@@ -409,7 +411,7 @@ var C_WANT = ['أرض','شقة','فيلا','دوبلكس','روف'];
 var U_TYPE = ['شقة','دوبلكس','فيلا','أرض','محل','إداري','شقة بيزمنت','روف'];
 var U_PLAN = ['كاش','تقسيط'];
 
-var db = { clients: [], lands: [], units: [], settings: { name: '', phone: '', logo: '' } };
+var db = { clients: [], lands: [], units: [], settings: { name: '', phone: '', logo: '', unitsLabel: '' } };
 var state = { tab: 'clients', q: '', filter: 'all' };
 
 function load(){
@@ -518,7 +520,7 @@ function renderSummary(){
   var cells = [
     {n: db.clients.length, l: 'عدد العملاء', alert:false},
     {n: availL, l: 'وحدات الغير', alert:false},
-    {n: availU, l: 'وحدات الرحمة', alert:false},
+    {n: availU, l: unitsLabel(), alert:false},
     {n: late, l: 'متابعات متأخرة', alert: late > 0}
   ];
   $('#summary').innerHTML = cells.map(function(c){
@@ -934,10 +936,12 @@ function normSettings(s){
   return {
     name:  String(s.name  || '').replace(/\s+/g, ' ').trim().slice(0, 40),
     phone: String(s.phone || '').trim().slice(0, 30),
-    logo:  logo
+    logo:  logo,
+    unitsLabel: String(s.unitsLabel || '').replace(/\s+/g, ' ').trim().slice(0, 24)
   };
 }
 function officeName(){ return db.settings.name || APP_NAME; }
+function unitsLabel(){ var v = (db.settings && db.settings.unitsLabel) || ''; v = String(v).trim(); return v || UNITS_LABEL_DEFAULT; }
 function officePhoneDigits(){ return String(db.settings.phone || '').replace(/[^\d]/g, ''); }
 
 var BRAND_HTML = '';
@@ -948,6 +952,8 @@ function applyBranding(){
   if(an) an.textContent = n;
   var as = $('#appSub');
   if(as) as.textContent = APP_SUB;
+  var nul = $('#navUnitsLbl');
+  if(nul) nul.textContent = unitsLabel();
   var mt = document.querySelector('meta[name="apple-mobile-web-app-title"]');
   if(mt) mt.setAttribute('content', n);
   var bm = $('#brandMark');
@@ -1025,6 +1031,9 @@ function openSettings(){
     +   '<div class="field full"><label for="setPhone">رقم واتساب المكتب</label>'
     +     '<input id="setPhone" name="setPhone" type="tel" inputmode="tel" dir="ltr" style="text-align:right" placeholder="01xxxxxxxxx" value="' + esc(db.settings.phone) + '">'
     +     '<span class="hint">يظهر في «عن التطبيق» لأي حد عايز يوصلك.</span></div>'
+    +   '<div class="field full"><label for="setUnitsLabel">اسم قسم وحدات المكتب</label>'
+    +     '<input id="setUnitsLabel" name="setUnitsLabel" type="text" maxlength="24" placeholder="' + esc(UNITS_LABEL_DEFAULT) + '" value="' + esc(db.settings.unitsLabel || '') + '">'
+    +     '<span class="hint">بيظهر في شريط التنقل وفي الملخص. مثال: «وحدات المكتب».</span></div>'
     +   '<div class="field full"><label>لوجو المكتب</label>'
     +     '<div class="logo-row"><div id="logoSlot">' + logoSlotHTML() + '</div>'
     +     '<div class="logo-actions"><button class="btn btn-ghost" id="btnPickLogo" type="button">اختيار صورة</button>'
@@ -1058,7 +1067,8 @@ function openSettings(){
   $('#setSave').addEventListener('click', function(){
     var nm = $('#setName') ? $('#setName').value : '';
     var ph = $('#setPhone') ? $('#setPhone').value : '';
-    db.settings = normSettings({ name: nm, phone: ph, logo: (logoDraft === undefined ? db.settings.logo : logoDraft) });
+    var ul = $('#setUnitsLabel') ? $('#setUnitsLabel').value : '';
+    db.settings = normSettings({ name: nm, phone: ph, unitsLabel: ul, logo: (logoDraft === undefined ? db.settings.logo : logoDraft) });
     save();
     applyBranding();
     closeOverlay('sheet');
@@ -1109,7 +1119,7 @@ function downloadBlob(blob, name){
 function exportBackup(){
   var payload = {
     app: officeName(), appVersion: APP_VERSION, version: 1, exportedAt: new Date().toISOString(),
-    settings: { name: db.settings.name, phone: db.settings.phone, logo: db.settings.logo },
+    settings: { name: db.settings.name, phone: db.settings.phone, logo: db.settings.logo, unitsLabel: db.settings.unitsLabel },
     clients: db.clients, lands: db.lands, units: db.units
   };
   var name = backupFileName();
