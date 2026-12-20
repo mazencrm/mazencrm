@@ -1213,6 +1213,9 @@ function isStandalone(){
 function isiOS(){
   return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 }
+function isAndroid(){
+  return /Android/i.test(navigator.userAgent || '');
+}
 function b64ToBytes(s){
   var pad = s.length % 4 ? new Array(5 - (s.length % 4)).join('=') : '';
   var b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + pad);
@@ -1353,9 +1356,37 @@ function isInAppBrowser(){
   if(/\bwv\b/i.test(u)) return true;
   return /WhatsApp|FBAN|FBAV|FB_IAB|Instagram|Line\/|Telegram|Snapchat|MicroMessenger|Pinterest/i.test(u);
 }
+/* هل محتاجين نطلّع المستخدم من متصفح جوه تطبيق (واتساب/انستجرام) لكروم؟ */
+function needsChrome(){
+  return isAndroid() && isInAppBrowser();
+}
+function chromeIntentUrl(){
+  var u = location.href;
+  var m = /^https?:\/\/([^\/?#]+)([^#]*)/i.exec(u);
+  if(!m) return '';
+  var host = m[1];
+  var rest = m[2] || '/';
+  return 'intent://' + host + rest + '#Intent;scheme=https;package=com.android.chrome;' +
+         'S.browser_fallback_url=' + encodeURIComponent(u) + ';end';
+}
+function openInChrome(){
+  var target = chromeIntentUrl();
+  if(!target) return false;
+  try{
+    location.href = target;
+    setTimeout(function(){
+      if(document.visibilityState === 'visible'){
+        installHelp = true;
+        installBarState = '';
+        renderInstallBar();
+      }
+    }, 1400);
+    return true;
+  }catch(e){ return false; }
+}
 function installSteps(){
   if(isiOS()) return 'من سفاري: زرار المشاركة (المربع اللي فيه سهم) ← إضافة إلى الشاشة الرئيسية ← إضافة.';
-  if(isInAppBrowser()) return 'انت فاتح اللينك جوه تطبيق تاني فالتثبيت مش شغال من هنا. اضغط النقط (⋮) فوق يمين ← فتح في كروم، وبعدها اضغط زرار التثبيت تاني.';
+  if(isInAppBrowser()) return 'انت فاتح اللينك جوه تطبيق تاني، والتثبيت مش بيشتغل من هنا. اضغط زرار «افتح في كروم» اللي تحت، وبعدها اضغط «تثبيت التطبيق» تاني. ولو مشتغلش: النقط (⋮) فوق يمين ← فتح في كروم.';
   if(/SamsungBrowser/i.test(uaStr())) return 'من قايمة سامسونج (≡) تحت ← إضافة صفحة إلى ← الشاشة الرئيسية.';
   if(/Firefox|FxiOS/i.test(uaStr())) return 'من قايمة فايرفوكس (⋮) ← إضافة إلى الشاشة الرئيسية.';
   return 'من قايمة كروم (⋮) فوق يمين ← تثبيت التطبيق (Install app) أو إضافة إلى الشاشة الرئيسية. ولو مش لاقيها يبقى التطبيق متثبت خلاص: بص على الأيقونة في الشاشة.';
@@ -1369,11 +1400,19 @@ function renderInstallBar(){
   installBarState = key;
   bar.hidden = false; bar.className = 'installbar';
   var txt = 'ثبّت التطبيق على موبايلك عشان يفتح من الأيقونة زي أي تطبيق';
+  var btn = 'ثبّت التطبيق';
+  if(needsChrome()){
+    txt = 'خطوة واحدة: هنفتح اللينك في كروم، وبعدها تدوس «تثبيت»';
+    btn = 'افتح في كروم';
+  } else if(isiOS()){
+    btn = 'إزاي أثبّته؟';
+  }
   var extra = installHelp ? '<span class="pb-steps">' + installSteps() + '</span>' : '';
-  bar.innerHTML = '<span class="pb-txt">' + txt + extra + '</span><button class="pb-btn" id="instBtn" type="button">ثبّت التطبيق</button>';
+  bar.innerHTML = '<span class="pb-txt">' + txt + extra + '</span><button class="pb-btn" id="instBtn" type="button">' + btn + '</button>';
   $('#instBtn').addEventListener('click', onInstallTap);
 }
 function onInstallTap(){
+  if(needsChrome()){ if(openInChrome()) return; }
   if(deferredPrompt){ doInstall(); return; }
   installHelp = !installHelp;
   installBarState = '';

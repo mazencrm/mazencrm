@@ -1,5 +1,5 @@
 /* عقارات الصفوة - service worker */
-const CACHE = 'crm-demo-v18';
+const CACHE = 'crm-demo-v19';
 const SCOPE = self.registration.scope;
 const ASSETS = [
   './',
