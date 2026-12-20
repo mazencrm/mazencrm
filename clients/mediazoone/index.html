@@ -1545,7 +1545,7 @@ var TRIAL_CFG = {
   buyPhone: '201287933196'
 };
 var trialLocked = false;
-var trialWarnEl = null;
+var trialBarEl = null;
 var trialTimer = null;
 
 function trialRead(){
@@ -1588,38 +1588,83 @@ function trialWhatsAppUrl(){
   var msg = 'مساء الخير، أنا عايز أشتري نسخة التطبيق بعد ما جربتها.';
   return 'https://wa.me/' + TRIAL_CFG.buyPhone + '?text=' + encodeURIComponent(msg);
 }
-function trialHideWarn(){
-  if(trialWarnEl){
-    trialWarnEl.remove(); trialWarnEl = null;
+function trialHoursWord(n){
+  if(n === 1) return 'ساعة';
+  if(n === 2) return 'ساعتين';
+  if(n >= 3 && n <= 10) return n + ' ساعات';
+  return n + ' ساعة';
+}
+function trialDaysWord(n){
+  if(n === 1) return 'يوم';
+  if(n === 2) return 'يومين';
+  if(n >= 3 && n <= 10) return n + ' أيام';
+  return n + ' يوم';
+}
+/* نص العد التنازلي بالعربي */
+function trialLeftText(left){
+  var mins = Math.max(1, Math.ceil(left / 60000));
+  var d = Math.floor(mins / 1440);
+  var h = Math.floor((mins % 1440) / 60);
+  var m = mins % 60;
+  if(d >= 1){
+    if(h === 0) return 'التجربة فاضلة ' + trialDaysWord(d);
+    return 'التجربة فاضلة ' + trialDaysWord(d) + ' و ' + trialHoursWord(h);
+  }
+  if(h >= 1){
+    if(m === 0) return 'التجربة فاضلة ' + trialHoursWord(h);
+    return 'التجربة فاضلة ' + trialHoursWord(h) + ' و ' + m + ' دقيقة';
+  }
+  return 'التجربة فاضلة ' + m + ' دقيقة';
+}
+function trialHideBar(){
+  if(trialBarEl){
+    trialBarEl.remove(); trialBarEl = null;
     try{ document.body.style.paddingTop = ''; }catch(e){}
   }
 }
-function trialHoursWord(n){
-  if(n >= 3 && n <= 10) return 'ساعات';
-  if(n === 2) return 'ساعتين';
-  return 'ساعة';
-}
-function trialWarn(hours){
+function trialBar(left){
   if(trialLocked) return;
-  var txt = 'فاضل ' + hours + ' ' + trialHoursWord(hours) + ' في التجربة';
-  if(trialWarnEl){
-    var t = trialWarnEl.querySelector('.tw-txt');
+  var urgent = left <= TRIAL_CFG.warnHours * 3600000;
+  var txt = trialLeftText(left);
+  if(urgent) txt = 'التجربة بتخلص قريب — ' + txt;
+  var bg = urgent ? '#B34100' : '#0B2B46';
+  var bd = urgent ? '#B34100' : 'rgba(255,255,255,.14)';
+  if(trialBarEl){
+    var t = trialBarEl.querySelector('.tb-txt');
     if(t) t.textContent = txt;
+    trialBarEl.style.background = bg;
+    trialBarEl.style.borderBottom = '1px solid ' + bd;
+    var btn = trialBarEl.querySelector('.tb-btn');
+    if(urgent && !btn){
+      var a = document.createElement('a');
+      a.className = 'tb-btn';
+      a.href = trialWhatsAppUrl();
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.setAttribute('style', trialBtnStyle());
+      a.textContent = 'اشترك دلوقتي';
+      trialBarEl.appendChild(a);
+    } else if(!urgent && btn){
+      btn.remove();
+    }
     return;
   }
   var el = document.createElement('div');
-  el.id = 'trialWarn';
-  el.setAttribute('style', 'position:fixed;top:0;left:0;right:0;z-index:9998;display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 14px;background:#8a5b00;color:#fff;font:700 13px/1.5 inherit;direction:rtl;box-shadow:0 2px 10px rgba(0,0,0,.25)');
-  el.innerHTML = '<span class="tw-txt">' + txt + '</span>'
-    + '<a href="' + trialWhatsAppUrl() + '" target="_blank" rel="noopener" style="flex:none;background:#25D366;color:#04310f;text-decoration:none;font-weight:800;padding:7px 12px;border-radius:9px">اشترك دلوقتي</a>';
+  el.id = 'trialBar';
+  el.setAttribute('style', 'position:fixed;top:0;left:0;right:0;z-index:9998;display:flex;gap:10px;align-items:center;justify-content:space-between;padding:7px 14px;background:' + bg + ';border-bottom:1px solid ' + bd + ';color:#fff;font:600 12.5px/1.5 inherit;direction:rtl');
+  el.innerHTML = '<span class="tb-txt" style="opacity:.95">' + txt + '</span>'
+    + (urgent ? '<a class="tb-btn" href="' + trialWhatsAppUrl() + '" target="_blank" rel="noopener" style="' + trialBtnStyle() + '">اشترك دلوقتي</a>' : '');
   document.body.appendChild(el);
-  trialWarnEl = el;
+  trialBarEl = el;
   try{ document.body.style.paddingTop = el.offsetHeight + 'px'; }catch(e){}
+}
+function trialBtnStyle(){
+  return 'flex:none;background:#25D366;color:#04310f;text-decoration:none;font-weight:800;padding:6px 12px;border-radius:9px;font-size:12.5px';
 }
 function trialLock(){
   if(trialLocked) return;
   trialLocked = true;
-  trialHideWarn();
+  trialHideBar();
   if(trialTimer){ clearInterval(trialTimer); trialTimer = null; }
   try{ document.body.style.overflow = 'hidden'; }catch(e){}
   var el = document.createElement('div');
@@ -1645,11 +1690,7 @@ function trialTick(){
     if(!st.startAt){ st.startAt = now; st.last = now; trialWrite(st); }
     var left = trialHoursLeft(now);
     if(left <= 0){ trialLock(); return; }
-    if(left <= TRIAL_CFG.warnHours * 3600000){
-      trialWarn(Math.max(1, Math.ceil(left / 3600000)));
-    } else {
-      trialHideWarn();
-    }
+    trialBar(left);
   });
 }
 trialTick();
