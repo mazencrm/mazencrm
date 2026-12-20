@@ -25,7 +25,7 @@ function corsHeaders() {
   return {
     'Access-Control-Allow-Origin': APP_ORIGIN,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Pin',
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin',
   };
@@ -119,6 +119,66 @@ async function readJson(req) {
   } catch (e) {
     return null;
   }
+}
+
+/* ---------- لوحة متابعة التجارب ---------- */
+const TRIAL_OFFICES = [
+  ['hamza', 'حمزة للعقارات'],
+  ['aayan', 'أعيان للاستثمار والتسويق العقاري'],
+  ['badr-elite', 'بدر إيليت للتسويق العقاري'],
+  ['jasan', 'جاسان العقارية'],
+  ['mediazoone', 'ميديا زون للاستثمار العقاري'],
+  ['elfady', 'الفادى للعقارات'],
+];
+const TRIAL_HOURS = 48;
+
+function adminPinOf(request, url) {
+  const h = (request && request.headers && request.headers.get('X-Admin-Pin')) || '';
+  const q = url ? (url.searchParams.get('pin') || '') : '';
+  return String(h || q).trim();
+}
+function adminOk(request, url, env) {
+  const real = String(env.ADMIN_PIN || '');
+  const pin = adminPinOf(request, url);
+  return !!real && pin.length > 0 && pin === real;
+}
+async function handleAdminTrials(request, env, url) {
+  if (!adminOk(request, url, env)) return bad('unauthorized', 401);
+  const { results } = await env.DB.prepare('SELECT key, start_at FROM trials').all();
+  const map = {};
+  for (const r of (results || [])) map[r.key] = Number(r.start_at);
+  const now = Date.now();
+  const offices = TRIAL_OFFICES.map(function (o) {
+    const st = map[o[0]];
+    if (!st) return { key: o[0], name: o[1], startedAt: null, leftMs: null, state: 'not_started' };
+    const left = st + TRIAL_HOURS * 3600000 - now;
+    return {
+      key: o[0], name: o[1], startedAt: st, leftMs: left,
+      state: left <= 0 ? 'expired' : (left < 12 * 3600000 ? 'soon' : 'active'),
+    };
+  });
+  return json({ ok: true, now: now, hours: TRIAL_HOURS, offices: offices });
+}
+async function handleAdminExtend(request, env, url) {
+  if (!adminOk(request, url, env)) return bad('unauthorized', 401);
+  const body = await readJson(request);
+  const key = String((body && body.key) || '');
+  const hours = Number(body && body.hours);
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return bad('key');
+  if (!isFinite(hours) || hours <= 0 || hours > 720) return bad('hours');
+  const now = Date.now();
+  const add = Math.round(hours * 3600000);
+  const row = await env.DB.prepare('SELECT start_at FROM trials WHERE key = ?1').bind(key).first();
+  if (row) {
+    await env.DB.prepare('UPDATE trials SET start_at = start_at + ?1, updated_at = ?2 WHERE key = ?3')
+      .bind(add, now, key).run();
+  } else {
+    await env.DB.prepare('INSERT INTO trials (key, start_at, updated_at) VALUES (?1, ?2, ?3)')
+      .bind(key, now + add, now).run();
+  }
+  const after = await env.DB.prepare('SELECT start_at FROM trials WHERE key = ?1').bind(key).first();
+  const startAt = after ? Number(after.start_at) : now + add;
+  return json({ ok: true, key: key, startAt: startAt, leftMs: startAt + TRIAL_HOURS * 3600000 - now, now: now });
 }
 
 /* ---------- النسخ التجريبية: أول وقت بداية لكل مكتب ---------- */
@@ -280,6 +340,7 @@ export default {
         case '/sync': return handleSync(request, env);
         case '/test': return handleTest(request, env);
         case '/trial/start': return handleTrialStart(request, env, null);
+        case '/admin/extend': return handleAdminExtend(request, env, null);
       }
     }
 
@@ -287,6 +348,7 @@ export default {
       if (url.pathname === '/pending') return handlePending(url, env);
       if (url.pathname === '/health') return json({ ok: true, service: 'crm-push', at: Date.now() });
       if (url.pathname === '/trial/start') return handleTrialStart(null, env, url);
+      if (url.pathname === '/admin/trials') return handleAdminTrials(request, env, url);
     }
 
     return bad('not found', 404);
