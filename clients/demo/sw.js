@@ -1,5 +1,5 @@
-/* CRM Mazen service worker */
-const CACHE = 'crm-demo-v17';
+/* عقارات الصفوة - service worker */
+const CACHE = 'crm-demo-v18';
 const SCOPE = self.registration.scope;
 const ASSETS = [
   './',
