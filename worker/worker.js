@@ -142,8 +142,43 @@ function adminOk(request, url, env) {
   const pin = adminPinOf(request, url);
   return !!real && pin.length > 0 && pin === real;
 }
+/* حد للمحاولات: 5 غلط => قفل 15 دقيقة لنفس الـIP */
+function clientIpOf(request) {
+  const h = (request && request.headers) ? request.headers : null;
+  const raw = (h && (h.get('CF-Connecting-IP') || h.get('X-Forwarded-For'))) || 'unknown';
+  return String(raw).split(',')[0].trim().slice(0, 64) || 'unknown';
+}
+async function adminGate(request, env, url) {
+  const ip = clientIpOf(request);
+  const now = Date.now();
+  const row = await env.DB.prepare('SELECT fails, blocked_until FROM admin_attempts WHERE ip = ?1').bind(ip).first();
+  const blockedUntil = row ? Number(row.blocked_until) || 0 : 0;
+  if (blockedUntil > now) {
+    const mins = Math.max(1, Math.ceil((blockedUntil - now) / 60000));
+    return json({ ok: false, error: 'locked', retryAfterMin: mins }, 429);
+  }
+  if (adminOk(request, url, env)) {
+    if (row) await env.DB.prepare('DELETE FROM admin_attempts WHERE ip = ?1').bind(ip).run();
+    return null;
+  }
+  const fails = (row ? Number(row.fails) || 0 : 0) + 1;
+  if (fails > 5) {
+    await env.DB.prepare(
+      'INSERT INTO admin_attempts (ip, fails, blocked_until) VALUES (?1, 0, ?2) ' +
+      'ON CONFLICT(ip) DO UPDATE SET fails = 0, blocked_until = ?2'
+    ).bind(ip, now + 15 * 60000).run();
+    return json({ ok: false, error: 'locked', retryAfterMin: 15 }, 429);
+  }
+  await env.DB.prepare(
+    'INSERT INTO admin_attempts (ip, fails, blocked_until) VALUES (?1, ?2, 0) ' +
+    'ON CONFLICT(ip) DO UPDATE SET fails = ?2'
+  ).bind(ip, fails).run();
+  return bad('unauthorized', 401);
+}
+
 async function handleAdminTrials(request, env, url) {
-  if (!adminOk(request, url, env)) return bad('unauthorized', 401);
+  const gate = await adminGate(request, env, url);
+  if (gate) return gate;
   const { results } = await env.DB.prepare('SELECT key, start_at FROM trials').all();
   const map = {};
   for (const r of (results || [])) map[r.key] = Number(r.start_at);
@@ -160,7 +195,8 @@ async function handleAdminTrials(request, env, url) {
   return json({ ok: true, now: now, hours: TRIAL_HOURS, offices: offices });
 }
 async function handleAdminExtend(request, env, url) {
-  if (!adminOk(request, url, env)) return bad('unauthorized', 401);
+  const gate = await adminGate(request, env, url);
+  if (gate) return gate;
   const body = await readJson(request);
   const key = String((body && body.key) || '');
   const hours = Number(body && body.hours);

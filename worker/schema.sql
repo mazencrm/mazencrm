@@ -29,3 +29,10 @@ CREATE TABLE IF NOT EXISTS trials (
   start_at   INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+-- حد محاولات لوحة الإدارة (5 غلط => قفل 15 دقيقة)
+CREATE TABLE IF NOT EXISTS admin_attempts (
+  ip            TEXT PRIMARY KEY,
+  fails         INTEGER NOT NULL DEFAULT 0,
+  blocked_until INTEGER NOT NULL DEFAULT 0
+);
