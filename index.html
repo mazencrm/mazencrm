@@ -122,6 +122,10 @@ input,select,textarea{font-family:inherit}
 .pushbar .pb-txt{line-height:1.6}
 .pushbar .pb-btn{flex:none;height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--accent-line);background:var(--accent-soft);color:var(--accent-dark);font-weight:700;font-family:inherit;font-size:12.5px;cursor:pointer}
 .pushbar.on{background:#F1F7F1;border-color:#D7E8D7}
+.installbar{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:10px 14px 0;padding:10px 12px;border-radius:14px;border:1px solid var(--gold-line);background:var(--gold-soft);font-size:12.5px;color:var(--gold-deep)}
+.installbar[hidden]{display:none}
+.installbar .pb-txt{line-height:1.6}
+.installbar .pb-btn{flex:none;height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--gold-line);background:var(--gold);color:#241A00;font-weight:800;font-family:inherit;font-size:12.5px;cursor:pointer}
 .pushbar .pb-actions{display:flex;gap:6px;flex:none}
 .pushbar .pb-btn-ghost{background:transparent}
 .empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:44px 24px;color:var(--muted)}
@@ -287,6 +291,7 @@ input,select,textarea{font-family:inherit}
 <main>
   <section class="summary" id="summary" aria-label="ملخص سريع"></section>
   <section class="pushbar" id="pushBar" hidden></section>
+  <section class="installbar" id="installBar" hidden></section>
   <section class="toolbar">
     <div class="search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -665,7 +670,7 @@ function renderList(){
   box.innerHTML = html || emptyHTML();
 }
 
-function renderAll(){ renderSummary(); renderPushBar(); renderChips(); renderTabs(); renderList(); }
+function renderAll(){ renderSummary(); renderPushBar(); renderInstallBar(); renderChips(); renderTabs(); renderList(); }
 
 /* ============ النماذج ============ */
 var FORMS = {
@@ -1100,6 +1105,57 @@ function disablePush(){
   }).catch(function(){ toast('مش قادر أوقف الإشعارات'); });
 }
 
+/* ============ تثبيت التطبيق ============ */
+var deferredPrompt = null;
+var installBarState = '';
+
+function renderInstallBar(){
+  var bar = $('#installBar');
+  if(!bar) return;
+  if(isStandalone()){ bar.hidden = true; installBarState = 'installed'; return; }
+  if(isiOS()){
+    if(installBarState === 'ios') return;
+    installBarState = 'ios';
+    bar.hidden = false; bar.className = 'installbar';
+    bar.innerHTML = '<span class="pb-txt">ثبّت التطبيق على آيفون: زرار المشاركة ← إضافة إلى الشاشة الرئيسية</span>';
+    return;
+  }
+  if(deferredPrompt){
+    if(installBarState === 'ready') return;
+    installBarState = 'ready';
+    bar.hidden = false; bar.className = 'installbar';
+    bar.innerHTML = '<span class="pb-txt">ثبّت التطبيق على موبايلك عشان يفتح من الأيقونة زي أي تطبيق</span><button class="pb-btn" id="instBtn" type="button">ثبّت التطبيق</button>';
+    $('#instBtn').addEventListener('click', doInstall);
+    return;
+  }
+  bar.hidden = true;
+  installBarState = 'none';
+}
+function doInstall(){
+  if(!deferredPrompt) return;
+  var p = deferredPrompt;
+  deferredPrompt = null;
+  try{ p.prompt(); }catch(e){}
+  var choice = p.userChoice || Promise.resolve(null);
+  choice.then(function(c){
+    if(c && c.outcome === 'accepted') toast('بيتثبت، استنى ثانية');
+    installBarState = '';
+    renderInstallBar();
+  }).catch(function(){ installBarState = ''; renderInstallBar(); });
+}
+window.addEventListener('beforeinstallprompt', function(e){
+  e.preventDefault();
+  deferredPrompt = e;
+  installBarState = '';
+  renderInstallBar();
+});
+window.addEventListener('appinstalled', function(){
+  deferredPrompt = null;
+  installBarState = 'installed';
+  renderInstallBar();
+  toast('تم تثبيت التطبيق');
+});
+
 /* ============ الأحداث ============ */
 function setTab(tab, updateHash){
   if(!TAB_META[tab]) tab = 'clients';
@@ -1188,6 +1244,7 @@ function boot(){
   load();
   wire();
   refreshPushState();
+  renderInstallBar();
   var h = (location.hash || '').replace('#','');
   setTab(TAB_META[h] ? h : 'clients', false);
 }
