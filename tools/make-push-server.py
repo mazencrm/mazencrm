@@ -96,8 +96,18 @@ def main():
         out = run([*WRANGLER.split(), "d1", "create", name])
         m = re.search(r'database_id\s*=\s*"([^"]+)"', out)
         if not m:
-            die("مش لاقي database_id في ناتج wrangler d1 create")
-        db_id = m.group(1)
+            # wrangler 4 ما بيعرضش database_id؛ بنجيبه من القائمة
+            lst = run([*WRANGLER.split(), "d1", "list", "--json"])
+            try:
+                rows = json.loads(lst[lst.index('['):])
+            except Exception:
+                rows = []
+            hit = [r for r in rows if r.get("name") == name]
+            if not hit:
+                die("مش لاقي database_id للسيرفر " + name)
+            db_id = hit[0].get("uuid") or hit[0].get("database_id")
+        else:
+            db_id = m.group(1)
     print("   database_id = " + db_id)
 
     print("3) كتابة الإعداد: " + cfg)
