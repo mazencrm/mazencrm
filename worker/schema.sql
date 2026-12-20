@@ -22,3 +22,10 @@ CREATE TABLE IF NOT EXISTS followups (
 
 CREATE INDEX IF NOT EXISTS idx_followups_device ON followups(device);
 CREATE INDEX IF NOT EXISTS idx_followups_due ON followups(notify_at) WHERE sent_at IS NULL;
+
+-- النسخ التجريبية: أول وقت بداية لكل مكتب (مفتاح واحد لكل نسخة)
+CREATE TABLE IF NOT EXISTS trials (
+  key        TEXT PRIMARY KEY,
+  start_at   INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);

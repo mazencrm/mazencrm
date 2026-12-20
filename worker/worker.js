@@ -121,6 +121,26 @@ async function readJson(req) {
   }
 }
 
+/* ---------- النسخ التجريبية: أول وقت بداية لكل مكتب ---------- */
+async function handleTrialStart(request, env, url) {
+  let key = '';
+  if (request && request.method === 'POST') {
+    const body = await readJson(request);
+    key = String((body && body.key) || '');
+  } else if (url) {
+    key = String(url.searchParams.get('k') || '');
+  }
+  key = key.trim().slice(0, 64);
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return bad('key');
+
+  const now = Date.now();
+  await env.DB.prepare(
+    'INSERT INTO trials (key, start_at, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO NOTHING'
+  ).bind(key, now, now).run();
+  const row = await env.DB.prepare('SELECT start_at FROM trials WHERE key = ?1').bind(key).first();
+  return json({ ok: true, key: key, startAt: row ? Number(row.start_at) : now, now: now });
+}
+
 /* ---------- handlers ---------- */
 async function handleSubscribe(req, env) {
   const body = await readJson(req);
@@ -259,12 +279,14 @@ export default {
         case '/unsubscribe': return handleUnsubscribe(request, env);
         case '/sync': return handleSync(request, env);
         case '/test': return handleTest(request, env);
+        case '/trial/start': return handleTrialStart(request, env, null);
       }
     }
 
     if (request.method === 'GET') {
       if (url.pathname === '/pending') return handlePending(url, env);
       if (url.pathname === '/health') return json({ ok: true, service: 'crm-push', at: Date.now() });
+      if (url.pathname === '/trial/start') return handleTrialStart(null, env, url);
     }
 
     return bad('not found', 404);
