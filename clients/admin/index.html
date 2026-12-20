@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>متابعة التجارب</title>
+<style>
+  :root{
+    --navy:#032B5A; --navy-2:#0B2B46; --gold:#E0B84C; --line:#E3E8EF;
+    --ok:#128a4b; --soon:#B34100; --late:#B3261E; --muted:#6B7A90;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#F5F7FA;color:#0F1B2D;font:15px/1.6 system-ui,"Segoe UI",Tahoma,Arial,sans-serif}
+  header{background:var(--navy);color:#fff;padding:16px 18px}
+  header h1{margin:0;font-size:17px;font-weight:800}
+  header p{margin:4px 0 0;font-size:12.5px;opacity:.75}
+  main{max-width:960px;margin:0 auto;padding:16px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  table{width:100%;border-collapse:collapse}
+  th,td{padding:12px 10px;text-align:right;font-size:13.5px;border-bottom:1px solid var(--line);vertical-align:middle}
+  th{background:#F0F3F8;font-weight:800;font-size:12.5px;color:#33455e}
+  tr:last-child td{border-bottom:0}
+  .name{font-weight:800}
+  .key{display:block;font-size:11px;color:var(--muted);direction:ltr;text-align:right}
+  .pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:800}
+  .pill.active{background:#E4F6EC;color:var(--ok)}
+  .pill.soon{background:#FDEBDD;color:var(--soon)}
+  .pill.expired{background:#FBE3E1;color:var(--late)}
+  .pill.not_started{background:#EEF1F6;color:var(--muted)}
+  .left{font-weight:800}
+  .left.active{color:var(--ok)} .left.soon{color:var(--soon)} .left.expired{color:var(--late)} .left.not_started{color:var(--muted)}
+  .btns{display:flex;gap:6px;flex-wrap:wrap}
+  button{font-family:inherit;font-size:12.5px;font-weight:800;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:#fff;color:#0F1B2D;cursor:pointer}
+  button.primary{background:var(--navy);color:#fff;border-color:var(--navy)}
+  button:disabled{opacity:.5;cursor:default}
+  .gate{max-width:360px;margin:14vh auto;background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px}
+  .gate h2{margin:0 0 6px;font-size:17px}
+  .gate p{margin:0 0 14px;font-size:13px;color:var(--muted)}
+  .gate input{width:100%;padding:12px;border:1px solid var(--line);border-radius:11px;font:800 18px/1 inherit;text-align:center;letter-spacing:6px;direction:ltr}
+  .gate button{width:100%;margin-top:10px;padding:12px}
+  .err{color:var(--late);font-size:12.5px;margin-top:8px;min-height:16px}
+  .hint{font-size:11.5px;color:var(--muted);margin-top:10px}
+  .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#0F1B2D;color:#fff;padding:10px 16px;border-radius:11px;font-size:13px;opacity:0;transition:.2s}
+  .toast.show{opacity:1}
+  .wrap{overflow-x:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>متابعة التجارب</h1>
+  <p>CRM Mazen — حالة النسخ التجريبية للمكاتب</p>
+</header>
+
+<main>
+  <div id="gate" class="gate" hidden>
+    <h2>ادخل الرقم السري</h2>
+    <p>الصفحة دي لمزوون بس.</p>
+    <input id="pin" type="tel" inputmode="numeric" maxlength="6" placeholder="------" autocomplete="off">
+    <button id="pinGo" class="primary" type="button">دخول</button>
+    <div id="pinErr" class="err"></div>
+  </div>
+
+  <div id="board" class="card" hidden>
+    <div class="wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>المكتب</th>
+            <th>الحالة</th>
+            <th>أول فتح</th>
+            <th>فاضل</th>
+            <th>تعديل المدة</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="hint" id="foot" hidden>بيتحدث لوحده كل دقيقة.</div>
+</main>
+
+<div id="toast" class="toast"></div>
+
+<script>
+var WORKER = 'https://crm-trial.mazentrader144.workers.dev';
+var PIN_KEY = 'crm.admin.pin';
+var pin = '';
+var timer = null;
+
+function $(s){ return document.querySelector(s); }
+function toast(t){
+  var el = $('#toast');
+  el.textContent = t; el.classList.add('show');
+  clearTimeout(el._t); el._t = setTimeout(function(){ el.classList.remove('show'); }, 2200);
+}
+function hoursWord(n){
+  if(n === 1) return 'ساعة';
+  if(n === 2) return 'ساعتين';
+  if(n >= 3 && n <= 10) return n + ' ساعات';
+  return n + ' ساعة';
+}
+function daysWord(n){
+  if(n === 1) return 'يوم';
+  if(n === 2) return 'يومين';
+  if(n >= 3 && n <= 10) return n + ' أيام';
+  return n + ' يوم';
+}
+function leftText(ms){
+  if(ms <= 0) return 'خلصت التجربة';
+  var mins = Math.max(1, Math.ceil(ms / 60000));
+  var d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+  if(d >= 1) return (h === 0) ? daysWord(d) : (daysWord(d) + ' و ' + hoursWord(h));
+  if(h >= 1) return (m === 0) ? hoursWord(h) : (hoursWord(h) + ' و ' + m + ' دقيقة');
+  return m + ' دقيقة';
+}
+function whenText(ts){
+  if(!ts) return '—';
+  try{
+    return new Intl.DateTimeFormat('ar-EG', {
+      day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', hour12:true
+    }).format(new Date(ts));
+  }catch(e){ return new Date(ts).toLocaleString(); }
+}
+function stateLabel(s){
+  if(s === 'active') return 'شغال';
+  if(s === 'soon') return 'قرب يخلص';
+  if(s === 'expired') return 'خلص';
+  return 'لسه مفتحش';
+}
+
+function showGate(msg){
+  $('#gate').hidden = false;
+  $('#board').hidden = true;
+  $('#foot').hidden = true;
+  $('#pinErr').textContent = msg || '';
+  setTimeout(function(){ var i = $('#pin'); if(i) i.focus(); }, 50);
+}
+function showBoard(){
+  $('#gate').hidden = true;
+  $('#board').hidden = false;
+  $('#foot').hidden = false;
+}
+
+function load(){
+  if(!pin) return;
+  fetch(WORKER + '/admin/trials', { headers: { 'X-Admin-Pin': pin }, cache: 'no-store' })
+    .then(function(r){
+      if(r.status === 401){ throw new Error('pin'); }
+      return r.json();
+    })
+    .then(function(j){
+      if(!j || !j.ok) throw new Error('bad');
+      render(j.offices || []);
+      showBoard();
+    })
+    .catch(function(e){
+      if(e && e.message === 'pin'){
+        try{ localStorage.removeItem(PIN_KEY); }catch(err){}
+        pin = '';
+        showGate('الرقم غلط');
+      } else {
+        toast('مش قادر أوصل للسيرفر');
+      }
+    });
+}
+
+function render(offices){
+  var rows = offices.map(function(o){
+    var st = o.state || 'not_started';
+    var left = (o.leftMs === null || o.leftMs === undefined) ? 'لسه مفتحش' : leftText(o.leftMs);
+    var cls = st === 'not_started' ? 'not_started' : (o.leftMs <= 0 ? 'expired' : st);
+    return '<tr>'
+      + '<td><span class="name">' + o.name + '</span><span class="key">' + o.key + '</span></td>'
+      + '<td><span class="pill ' + cls + '">' + stateLabel(st) + '</span></td>'
+      + '<td>' + whenText(o.startedAt) + '</td>'
+      + '<td class="left ' + cls + '">' + left + '</td>'
+      + '<td><div class="btns">'
+      +   '<button type="button" data-key="' + o.key + '" data-h="24">زوّد يوم</button>'
+      +   '<button type="button" data-key="' + o.key + '" data-h="48">زوّد يومين</button>'
+      + '</div></td>'
+      + '</tr>';
+  }).join('');
+  $('#rows').innerHTML = rows;
+}
+
+function extend(key, hours, btn){
+  btn.disabled = true;
+  fetch(WORKER + '/admin/extend', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Admin-Pin': pin },
+    body: JSON.stringify({ key: key, hours: hours })
+  }).then(function(r){
+    if(r.status === 401){ throw new Error('pin'); }
+    return r.json();
+  }).then(function(j){
+    if(!j || !j.ok) throw new Error('bad');
+    toast('اتزادت ' + (hours === 24 ? 'يوم' : 'يومين') + ' لـ ' + key);
+    load();
+  }).catch(function(e){
+    if(e && e.message === 'pin'){
+      try{ localStorage.removeItem(PIN_KEY); }catch(err){}
+      pin = ''; showGate('الرقم غلط');
+      return;
+    }
+    toast('مش قادر أعدّل، جرب تاني');
+  }).then(function(){ btn.disabled = false; });
+}
+
+document.addEventListener('click', function(e){
+  var b = e.target.closest('button[data-key]');
+  if(b) extend(b.getAttribute('data-key'), Number(b.getAttribute('data-h')), b);
+});
+
+$('#pinGo').addEventListener('click', function(){
+  var v = ($('#pin').value || '').replace(/[^0-9]/g, '');
+  if(v.length < 4){ $('#pinErr').textContent = 'اكتب الرقم'; return; }
+  pin = v;
+  try{ localStorage.setItem(PIN_KEY, v); }catch(e){}
+  load();
+});
+$('#pin').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('#pinGo').click(); });
+
+try{ pin = localStorage.getItem(PIN_KEY) || ''; }catch(e){ pin = ''; }
+if(pin){ load(); } else { showGate(''); }
+timer = setInterval(function(){ if(pin) load(); }, 60000);
+</script>
+</body>
+</html>
