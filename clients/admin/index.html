@@ -31,6 +31,8 @@
   .left{font-weight:800}
   .left.active{color:var(--ok)} .left.soon{color:var(--soon)} .left.expired{color:var(--late)} .left.not_started{color:var(--muted)}
   .btns{display:flex;gap:6px;flex-wrap:wrap}
+  .code{font:800 12.5px/1 ui-monospace,Menlo,monospace;direction:ltr;background:#F0F3F8;border:1px dashed #C9D3E0;border-radius:8px;padding:5px 7px;display:inline-block;margin-bottom:5px}
+  .lic{font-size:11.5px;color:var(--muted);display:block;margin-top:3px}
   button{font-family:inherit;font-size:12.5px;font-weight:800;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:#fff;color:#0F1B2D;cursor:pointer}
   button.primary{background:var(--navy);color:#fff;border-color:var(--navy)}
   button:disabled{opacity:.5;cursor:default}
@@ -70,6 +72,7 @@
             <th>الحالة</th>
             <th>أول فتح</th>
             <th>فاضل</th>
+            <th>التفعيل</th>
             <th>تعديل المدة</th>
           </tr>
         </thead>
@@ -169,6 +172,31 @@ function load(){
     });
 }
 
+function licLabel(st){
+  if(st === 'activated') return 'مفعل';
+  if(st === 'revoked') return 'مرفوض';
+  if(st === 'unbound') return 'كود جاهز';
+  return 'لسه بيجرب';
+}
+function licCell(o){
+  var L = o.license || {state:'none'};
+  var st = L.state || 'none';
+  var pill = st === 'activated' ? 'active' : (st === 'revoked' ? 'expired' : (st === 'unbound' ? 'soon' : 'not_started'));
+  var html = '<span class="pill ' + pill + '">' + licLabel(st) + '</span>';
+  if(L.code){
+    html += '<span class="code" data-code="' + L.code + '">' + L.code + '</span>'
+      + '<div class="btns" style="margin-top:4px">'
+      +   '<button type="button" data-copy="' + L.code + '">نسخ الكود</button>'
+      +   '<button type="button" data-lic="' + o.key + '" data-act="unbind">افصل الجهاز</button>'
+      +   '<button type="button" data-lic="' + o.key + '" data-act="' + (st === 'revoked' ? 'reactivate' : 'revoke') + '">' + (st === 'revoked' ? 'رجّع التفعيل' : 'إلغاء التفعيل') + '</button>'
+      + '</div>';
+    if(L.device) html += '<span class="lic">الجهاز: ' + L.device + '</span>';
+  } else {
+    html += '<div class="btns" style="margin-top:4px"><button type="button" data-lic="' + o.key + '" data-act="new_code">اعمل كود</button></div>';
+  }
+  return html;
+}
+
 function render(offices){
   var rows = offices.map(function(o){
     var st = o.state || 'not_started';
@@ -179,6 +207,7 @@ function render(offices){
       + '<td><span class="pill ' + cls + '">' + stateLabel(st) + '</span></td>'
       + '<td>' + whenText(o.startedAt) + '</td>'
       + '<td class="left ' + cls + '">' + left + '</td>'
+      + '<td>' + licCell(o) + '</td>'
       + '<td><div class="btns">'
       +   '<button type="button" data-key="' + o.key + '" data-h="24">زوّد يوم</button>'
       +   '<button type="button" data-key="' + o.key + '" data-h="48">زوّد يومين</button>'
@@ -212,7 +241,36 @@ function extend(key, hours, btn){
   }).then(function(){ btn.disabled = false; });
 }
 
+function licenseAction(key, action, btn){
+  btn.disabled = true;
+  fetch(WORKER + '/admin/license', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Admin-Pin': pin },
+    body: JSON.stringify({ key: key, action: action })
+  }).then(function(r){
+    if(r.status === 401) throw new Error('pin');
+    return r.json();
+  }).then(function(j){
+    if(!j || !j.ok) throw new Error('bad');
+    var names = {new_code:'اتعمل كود جديد', unbind:'اتفصل الجهاز', revoke:'اتلغى التفعيل', reactivate:'رجع التفعيل', clear:'اتمسح'};
+    toast((names[action] || 'تم') + ' — ' + key);
+    load();
+  }).catch(function(e){
+    if(e && e.message === 'pin'){ try{ localStorage.removeItem(PIN_KEY); }catch(err){} pin=''; showGate('الرقم غلط'); return; }
+    toast('مش قادر أنفذ، جرب تاني');
+  }).then(function(){ btn.disabled = false; });
+}
+
 document.addEventListener('click', function(e){
+  var copy = e.target.closest('button[data-copy]');
+  if(copy){
+    var code = copy.getAttribute('data-copy');
+    try{ navigator.clipboard.writeText(code); toast('اتنسخ: ' + code); }
+    catch(err){ toast(code); }
+    return;
+  }
+  var l = e.target.closest('button[data-lic]');
+  if(l){ licenseAction(l.getAttribute('data-lic'), l.getAttribute('data-act'), l); return; }
   var b = e.target.closest('button[data-key]');
   if(b) extend(b.getAttribute('data-key'), Number(b.getAttribute('data-h')), b);
 });
