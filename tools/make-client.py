@@ -88,6 +88,8 @@ def main():
     ap.add_argument("--slug", required=True, help="مسار لاتيني قصير للحروف والأرقام والشرطة، مثال: elrahma")
     ap.add_argument("--logo", required=True, help="ملف اللوجو (PNG أو JPG)")
     ap.add_argument("--phone", default="", help="رقم واتساب المكتب (اختياري)")
+    ap.add_argument("--push-worker", required=True,
+                    help="عنوان سيرفر الإشعارات الخاص بالمكتب، مثال: https://crm-elrahma.xxx.workers.dev")
     ap.add_argument("--out", default="", help="مجلد الناتج (افتراضي clients/<slug>)")
     args = ap.parse_args()
 
@@ -100,6 +102,12 @@ def main():
         die("الـ slug لازم حروف إنجليزي صغيرة/أرقام/شرطة، من 2 لـ 31 حرف")
     if not os.path.isfile(args.logo):
         die("ملف اللوجو مش موجود: " + args.logo)
+    push_worker = args.push_worker.strip().rstrip("/")
+    if not re.match(r"^https://[A-Za-z0-9.-]+$", push_worker):
+        if re.match(r"^http://(127\.0\.0\.1|localhost)(:\d+)?$", push_worker):
+            print("تحذير: سيرفر إشعارات محلي (http) — للاختبار بس، مش للبيع.")
+        else:
+            die("عنوان سيرفر الإشعارات لازم يكون https://… من غير مسار في الآخر")
 
     out = args.out or os.path.join("clients", args.slug)
     out_abs = out if os.path.isabs(out) else os.path.join(REPO, out)
@@ -166,6 +174,8 @@ def main():
     html = patch(html, old_lock, new_lock, "شاشة البداية")
 
     html = patch(html, "var APP_NAME = 'CRM Mazen';", "var APP_NAME = '%s';" % name, "APP_NAME")
+    html = patch(html, "var PUSH_WORKER = 'https://mazencrm-push.mazentrader144.workers.dev';",
+                 "var PUSH_WORKER = '%s';" % push_worker, "سيرفر الإشعارات")
     html = patch(html, "var KEY = 'mazen.crm.v1';", "var KEY = 'crm.%s.v1';" % args.slug, "مفتاح التخزين")
     html = patch(html, "var DEVICE_KEY = 'mazen.crm.device';",
                  "var DEVICE_KEY = 'crm.%s.device';" % args.slug, "مفتاح الجهاز")
@@ -185,6 +195,8 @@ def main():
     with open(src_sw, encoding="utf-8") as f:
         sw = f.read()
     sw = patch(sw, "const CACHE = 'crm-mazen-v17';", "const CACHE = 'crm-%s-v17';" % args.slug, "اسم الكاش")
+    sw = patch(sw, "const PUSH_WORKER = 'https://mazencrm-push.mazentrader144.workers.dev';",
+               "const PUSH_WORKER = '%s';" % push_worker, "سيرفر الإشعارات في الـSW")
     with open(os.path.join(out_abs, "sw.js"), "w", encoding="utf-8") as f:
         f.write(sw)
 
@@ -195,7 +207,8 @@ def main():
             "نسخة CRM Mazen الخاصة بـ **%s**.\n\n"
             "- المسار: `clients/%s/`\n"
             "- اسم المكتب في الـmanifest: %s\n"
-            "- مفتاح التخزين: `crm.%s.v1` (منفصل عن أي نسخة تانية)\n\n"
+            "- مفتاح التخزين: `crm.%s.v1` (منفصل عن أي نسخة تانية)\n"
+            "- سيرفر الإشعارات: %s\n\n"
             "## تحديث النسخة\n\n"
             "التعديلات بتيجي من نسخة الأصل. لإعادة توليد النسخة بعد تحديث التطبيق:\n\n"
             "```bash\n"
@@ -203,13 +216,14 @@ def main():
             "# ثم انقل الملفات (index.html و sw.js و manifest.webmanifest) هنا\n"
             "```\n\n"
             "أو افتح التطبيق ← الإعدادات وغيّر الاسم/اللوجو/الرقم من هناك (بيتحفظ على الجهاز).\n"
-            % (name, name, args.slug, name, args.slug, name, args.slug))
+            % (name, name, args.slug, name, args.slug, push_worker, name, args.slug))
 
     files = sorted(os.listdir(out_abs))
     total = sum(os.path.getsize(os.path.join(out_abs, x)) for x in files)
     print("تم إنشاء النسخة: %s" % out_abs)
     print("اسم المكتب: %s" % name)
     print("المسار على الموقع: /%s/" % out.replace(os.sep, "/"))
+    print("سيرفر الإشعارات: %s" % push_worker)
     print("الملفات: %s" % ", ".join(files))
     print("الحجم: %.0f كيلوبايت" % (total / 1024.0))
 
