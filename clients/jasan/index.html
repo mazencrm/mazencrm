@@ -1535,7 +1535,7 @@ function boot(){
 }
 boot();
 
-/* ============ نسخة تجريبية محدودة المدة ============ */
+/* ============ نسخة تجريبية محدودة المدة (بداية محفوظة على السيرفر) ============ */
 var TRIAL_CFG = {
   slug: 'jasan',
   hours: 48,
@@ -1546,6 +1546,7 @@ var TRIAL_CFG = {
 };
 var trialLocked = false;
 var trialBarEl = null;
+var trialNetEl = null;
 var trialTimer = null;
 
 function trialRead(){
@@ -1555,38 +1556,24 @@ function trialRead(){
 function trialWrite(o){
   try{ localStorage.setItem(TRIAL_CFG.key, JSON.stringify(o)); }catch(e){}
 }
-/* الوقت من السيرفر، ولو مش متاح بنرجع لساعة الجهاز */
-function trialServerNow(){
+/* أول وقت بداية من السيرفر - هو المرجع، ومحفوظ لكل مكتب بمفتاحه */
+function trialServerStart(){
   return new Promise(function(resolve){
     var done = false;
-    var t = setTimeout(function(){ if(!done){ done = true; resolve(0); } }, 3000);
-    fetch(TRIAL_CFG.worker + '/health', {cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+    var t = setTimeout(function(){ if(!done){ done = true; resolve(null); } }, 4500);
+    fetch(TRIAL_CFG.worker + '/trial/start', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      cache: 'no-store',
+      body: JSON.stringify({key: TRIAL_CFG.slug})
+    }).then(function(r){ return r.json(); }).then(function(j){
       if(done) return; done = true; clearTimeout(t);
-      var at = Number(j && j.at);
-      resolve(isFinite(at) && at > 1600000000000 ? at : 0);
-    }).catch(function(){ if(done) return; done = true; clearTimeout(t); resolve(0); });
+      var st = Number(j && j.startAt), nw = Number(j && j.now);
+      if(j && j.ok && isFinite(st) && st > 1600000000000){
+        resolve({startAt: st, now: isFinite(nw) ? nw : Date.now()});
+      } else { resolve(null); }
+    }).catch(function(){ if(done) return; done = true; clearTimeout(t); resolve(null); });
   });
-}
-function trialNow(cb){
-  var dev = Date.now();
-  trialServerNow().then(function(srv){
-    var st = trialRead();
-    var now = srv || dev;
-    /* لو ساعة الجهاز رجّعوها لورا، بنمشي على آخر وقت عرفناه */
-    if(!srv && st.last && dev < st.last - 60000) now = st.last;
-    if(!st.last || now > st.last){ st.last = now; trialWrite(st); }
-    cb(now);
-  });
-}
-function trialHoursLeft(now){
-  var st = trialRead();
-  if(!st.startAt) return TRIAL_CFG.hours;
-  var left = st.startAt + TRIAL_CFG.hours * 3600000 - now;
-  return left;
-}
-function trialWhatsAppUrl(){
-  var msg = 'مساء الخير، أنا عايز أشتري نسخة التطبيق بعد ما جربتها.';
-  return 'https://wa.me/' + TRIAL_CFG.buyPhone + '?text=' + encodeURIComponent(msg);
 }
 function trialHoursWord(n){
   if(n === 1) return 'ساعة';
@@ -1616,6 +1603,13 @@ function trialLeftText(left){
   }
   return m + ' دقيقة';
 }
+function trialWhatsAppUrl(){
+  var msg = 'مساء الخير، أنا عايز أشتري نسخة التطبيق بعد ما جربتها.';
+  return 'https://wa.me/' + TRIAL_CFG.buyPhone + '?text=' + encodeURIComponent(msg);
+}
+function trialBtnStyle(){
+  return 'flex:none;background:#25D366;color:#04310f;text-decoration:none;font-weight:800;padding:6px 12px;border-radius:9px;font-size:12.5px';
+}
 function trialHideBar(){
   if(trialBarEl){
     trialBarEl.remove(); trialBarEl = null;
@@ -1630,8 +1624,8 @@ function trialBar(left){
   var bg = urgent ? '#B34100' : '#0B2B46';
   var bd = urgent ? '#B34100' : 'rgba(255,255,255,.14)';
   if(trialBarEl){
-    var t = trialBarEl.querySelector('.tb-txt');
-    if(t) t.textContent = txt;
+    var tx = trialBarEl.querySelector('.tb-txt');
+    if(tx) tx.textContent = txt;
     trialBarEl.style.background = bg;
     trialBarEl.style.borderBottom = '1px solid ' + bd;
     var btn = trialBarEl.querySelector('.tb-btn');
@@ -1658,13 +1652,29 @@ function trialBar(left){
   trialBarEl = el;
   try{ document.body.style.paddingTop = el.offsetHeight + 'px'; }catch(e){}
 }
-function trialBtnStyle(){
-  return 'flex:none;background:#25D366;color:#04310f;text-decoration:none;font-weight:800;padding:6px 12px;border-radius:9px;font-size:12.5px';
+/* شاشة صغيرة لو النت مقطوع قبل ما نعرف بداية التجربة */
+function trialNeedNet(){
+  if(trialNetEl || trialLocked) return;
+  var el = document.createElement('div');
+  el.id = 'trialNet';
+  el.setAttribute('style', 'position:fixed;inset:0;z-index:2147483000;background:#032B5A;color:#fff;display:flex;align-items:center;justify-content:center;padding:22px;direction:rtl;text-align:center');
+  el.innerHTML = '<div style="max-width:360px">'
+    + '<h1 style="margin:0 0 10px;font-size:19px;font-weight:800">محتاج نت مرة واحدة</h1>'
+    + '<p style="margin:0 0 16px;font-size:14px;line-height:1.9;opacity:.9">عشان نأكد بداية فترة التجربة، لازم نتصل بالسيرفر مرة واحدة. وصّل النت واضغط حاول تاني.</p>'
+    + '<button type="button" id="trialRetry" style="background:#25D366;color:#04310f;font-weight:800;padding:13px 20px;border-radius:13px;border:0;font-family:inherit;font-size:14px;cursor:pointer">حاول تاني</button>'
+    + '</div>';
+  document.body.appendChild(el);
+  trialNetEl = el;
+  el.querySelector('#trialRetry').addEventListener('click', function(){ trialTick(); });
+}
+function trialHideNet(){
+  if(trialNetEl){ trialNetEl.remove(); trialNetEl = null; }
 }
 function trialLock(){
   if(trialLocked) return;
   trialLocked = true;
   trialHideBar();
+  trialHideNet();
   if(trialTimer){ clearInterval(trialTimer); trialTimer = null; }
   try{ document.body.style.overflow = 'hidden'; }catch(e){}
   var el = document.createElement('div');
@@ -1676,7 +1686,7 @@ function trialLock(){
     + '<h1 style="margin:0 0 10px;font-size:21px;font-weight:800">انتهت فترة التجربة</h1>'
     + '<p style="margin:0 0 6px;font-size:14px;line-height:1.9;opacity:.92">التجربة المجانية خلصت بعد ' + TRIAL_CFG.hours + ' ساعة.</p>'
     + '<p style="margin:0 0 18px;font-size:14px;line-height:1.9;opacity:.92">عملاؤك ووحداتك وملاحظاتك لسه محفوظين على موبايلك. تقدر تصدّر نسخة احتياطية دلوقتي قبل أي حاجة.</p>'
-    + '<a href="' + trialWhatsAppUrl() + '" target="_blank" rel="noopener" style="display:block;text-decoration:none;background:#25D366;color:#04310f;font-weight:800;padding:14px;border-radius:14px;margin-bottom:10px;font-size:15px">اشتري النسخة الكاملة — واتساب</a>'
+    + '<a href="' + trialWhatsAppUrl() + '" target="_blank" rel="noopener" style="display:block;text-decoration:none;background:#25D366;color:#04310f;font-weight:800;padding:14px;border-radius:14px;margin-bottom:10px;font-size:15px">اشتري النسخة الكاملة - واتساب</a>'
     + '<button type="button" id="trialExport" style="display:block;width:100%;background:transparent;color:#fff;font-weight:800;padding:13px;border-radius:14px;border:1px solid rgba(255,255,255,.35);font-family:inherit;font-size:14px;cursor:pointer">تصدير نسخة احتياطية من بياناتي</button>'
     + '<p style="margin:16px 0 0;font-size:12px;line-height:1.8;opacity:.75">بعد الشراء بنفتحلك النسخة الكاملة، وترجّع بياناتك من النسخة الاحتياطية في ثانية.</p>'
     + '</div>';
@@ -1684,13 +1694,32 @@ function trialLock(){
   var b = el.querySelector('#trialExport');
   if(b) b.addEventListener('click', function(){ try{ exportBackup(); }catch(e){} });
 }
+function trialApply(left){
+  if(left <= 0){ trialLock(); return; }
+  trialHideNet();
+  trialBar(left);
+}
 function trialTick(){
-  trialNow(function(now){
+  trialServerStart().then(function(srv){
     var st = trialRead();
-    if(!st.startAt){ st.startAt = now; st.last = now; trialWrite(st); }
-    var left = trialHoursLeft(now);
-    if(left <= 0){ trialLock(); return; }
-    trialBar(left);
+    if(srv){
+      st.startAt = srv.startAt;
+      st.last = srv.now;
+      st.src = 'server';
+      trialWrite(st);
+      trialApply(st.startAt + TRIAL_CFG.hours * 3600000 - srv.now);
+      return;
+    }
+    /* النت مقطوع */
+    if(!st.startAt){
+      /* مفيش بداية معروفة: مش بنفتح تجربة جديدة، بنطلب نت */
+      trialNeedNet();
+      return;
+    }
+    var now = Date.now();
+    if(st.last && now < st.last - 60000) now = st.last;  /* ساعة الجهاز اترجعت لورا */
+    if(!st.last || now > st.last){ st.last = now; trialWrite(st); }
+    trialApply(st.startAt + TRIAL_CFG.hours * 3600000 - now);
   });
 }
 trialTick();
