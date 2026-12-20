@@ -51,6 +51,44 @@ python3 tools/make-client.py --name "عقارات الرحمة" --slug elrahma -
 
 أعد توليد النسخة بنفس الأمر مع `--out` لمجلد مؤقت، وبعدين استبدل الملفات اللي اتغيرت في `clients/<slug>/` (عادة `index.html` و `sw.js`). بيانات المكتب مش بتتأثر لأنها على جهاز المستخدم.
 
+## سيرفر إشعارات لكل مكتب
+
+كل مكتب ليه **Worker** و **قاعدة D1** و **مفاتيح VAPID** لوحدهم. مفيش أي بيانات عملاء بتتجمع في مكان واحد.
+
+### مرة واحدة: توكن Cloudflare
+
+من حساب Cloudflare (صاحبه هو اللي يعمله):
+
+1. My Profile ← API Tokens ← Create Token ← قالب **Edit Cloudflare Workers**.
+2. زوّد عليه صلاحية **Account → D1 → Edit**.
+3. خد الـ**Account ID** من Workers & Pages (يمين فوق).
+
+```bash
+export CLOUDFLARE_API_TOKEN=...
+export CLOUDFLARE_ACCOUNT_ID=...
+```
+
+### لكل مكتب
+
+```bash
+python3 tools/make-push-server.py --slug elrahma --email owner@example.com
+```
+
+بيعمل بالترتيب: قاعدة D1 (`crm-elrahma`) ← مفاتيح VAPID ← نشر Worker (`crm-elrahma`) ← سر `VAPID_PRIVATE` ← إنشاء الجداول. وفي الآخر بيطبع أمر `make-client` بالـ`--push-worker` الصح.
+
+المفاتيح بتتحفظ في `~/.crm-push/<slug>.json` (صلاحية 600) — من غيرها مش هتقدر تعيد نشر نفس السيرفر بنفس المفاتيح.
+
+### حدود الخطة المجانية
+
+| البند | Free | Paid ($5/شهر) |
+| --- | --- | --- |
+| Workers | 100 | 500 |
+| طلبات | 100,000/يوم | بلا حد |
+| D1 databases | **10** | 1,000,000 |
+| Cron Triggers | **5 للحساب كله** | 1,000 |
+
+كل مكتب بياخد Cron واحد (كل دقيقة) — يعني المجاني بيكفي **~4 مكاتب** غير سيرفر Mazen. لو زاد العدد: Workers Paid، أو نخلي Cron واحد في Worker صغير بينادي سيرفرات المكاتب.
+
 ## الإشعارات
 
 تنبيهات المتابعة بتمر على Cloudflare Worker (`worker/`) وقاعدة D1. اللي بيتبعت للخدمة: اسم العميل وموعد المتابعة ومعرّف الجهاز — عشان الإشعار يوصل والجهاز مش فاتح التطبيق. باقي بيانات العملاء (الموبايل، الميزانية، الملاحظات) مش بتتبعت.

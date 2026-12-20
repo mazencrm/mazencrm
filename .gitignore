@@ -1,0 +1,4 @@
+worker/.generated/
+.wrangler/
+node_modules/
+*.log
