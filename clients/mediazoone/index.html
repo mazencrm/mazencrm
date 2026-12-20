@@ -1535,12 +1535,13 @@ function boot(){
 }
 boot();
 
-/* ============ نسخة تجريبية محدودة المدة (بداية محفوظة على السيرفر) ============ */
+/* ============ نسخة تجريبية + كود تفعيل مربوط بجهاز واحد ============ */
 var TRIAL_CFG = {
   slug: 'mediazoone',
   hours: 48,
   warnHours: 6,
   key: 'trial.mediazoone.v1',
+  deviceKey: 'trial.mediazoone.device',
   worker: 'https://crm-trial.mazentrader144.workers.dev',
   buyPhone: '201287933196'
 };
@@ -1548,33 +1549,92 @@ var trialLocked = false;
 var trialBarEl = null;
 var trialNetEl = null;
 var trialTimer = null;
+var trialDeviceCache = '';
+var trialActivated = false;
 
-function trialRead(){
-  try{ return JSON.parse(localStorage.getItem(TRIAL_CFG.key) || '{}') || {}; }
-  catch(e){ return {}; }
+function trialRead(){ try{ return JSON.parse(localStorage.getItem(TRIAL_CFG.key) || '{}') || {}; }catch(e){ return {}; } }
+function trialWrite(o){ try{ localStorage.setItem(TRIAL_CFG.key, JSON.stringify(o)); }catch(e){} }
+
+/* ---------- بصمة الجهاز: localStorage + IndexedDB ---------- */
+function idbOpen(){
+  return new Promise(function(res){
+    try{
+      var r = indexedDB.open('crm-trial', 1);
+      r.onupgradeneeded = function(){ try{ r.result.createObjectStore('kv'); }catch(e){} };
+      r.onsuccess = function(){ res(r.result); };
+      r.onerror = function(){ res(null); };
+    }catch(e){ res(null); }
+  });
 }
-function trialWrite(o){
-  try{ localStorage.setItem(TRIAL_CFG.key, JSON.stringify(o)); }catch(e){}
+function idbGet(){
+  return idbOpen().then(function(db){
+    if(!db) return '';
+    return new Promise(function(res){
+      try{
+        var g = db.transaction('kv','readonly').objectStore('kv').get('device');
+        g.onsuccess = function(){ res(g.result || ''); };
+        g.onerror = function(){ res(''); };
+      }catch(e){ res(''); }
+    });
+  });
 }
-/* أول وقت بداية من السيرفر - هو المرجع، ومحفوظ لكل مكتب بمفتاحه */
+function idbSet(v){
+  idbOpen().then(function(db){
+    if(!db) return;
+    try{ db.transaction('kv','readwrite').objectStore('kv').put(v, 'device'); }catch(e){}
+  });
+}
+function newDeviceId(){
+  var s = '';
+  try{ s = (crypto && crypto.randomUUID) ? crypto.randomUUID().replace(/-/g,'') : ''; }catch(e){}
+  if(!s) s = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return ('dev' + s).replace(/[^A-Za-z0-9_-]/g,'').slice(0,40);
+}
+function trialDevice(){
+  if(trialDeviceCache) return Promise.resolve(trialDeviceCache);
+  var ls = '';
+  try{ ls = localStorage.getItem(TRIAL_CFG.deviceKey) || ''; }catch(e){}
+  if(ls){ trialDeviceCache = ls; idbSet(ls); return Promise.resolve(ls); }
+  return idbGet().then(function(v){
+    if(v){ trialDeviceCache = v; try{ localStorage.setItem(TRIAL_CFG.deviceKey, v); }catch(e){} return v; }
+    var id = newDeviceId();
+    trialDeviceCache = id;
+    try{ localStorage.setItem(TRIAL_CFG.deviceKey, id); }catch(e){}
+    idbSet(id);
+    return id;
+  });
+}
+
+/* ---------- السيرفر ---------- */
 function trialServerStart(){
   return new Promise(function(resolve){
     var done = false;
     var t = setTimeout(function(){ if(!done){ done = true; resolve(null); } }, 4500);
     fetch(TRIAL_CFG.worker + '/trial/start', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      cache: 'no-store',
+      method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store',
       body: JSON.stringify({key: TRIAL_CFG.slug})
     }).then(function(r){ return r.json(); }).then(function(j){
       if(done) return; done = true; clearTimeout(t);
       var st = Number(j && j.startAt), nw = Number(j && j.now);
-      if(j && j.ok && isFinite(st) && st > 1600000000000){
-        resolve({startAt: st, now: isFinite(nw) ? nw : Date.now()});
-      } else { resolve(null); }
+      if(j && j.ok && isFinite(st) && st > 1600000000000){ resolve({startAt: st, now: isFinite(nw) ? nw : Date.now()}); }
+      else { resolve(null); }
     }).catch(function(){ if(done) return; done = true; clearTimeout(t); resolve(null); });
   });
 }
+function trialLicenseState(device){
+  return fetch(TRIAL_CFG.worker + '/license/status?k=' + encodeURIComponent(TRIAL_CFG.slug) + '&d=' + encodeURIComponent(device), {cache:'no-store'})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ return (j && j.state) ? j.state : 'unknown'; })
+    .catch(function(){ return 'unknown'; });
+}
+function trialActivateCode(code, device){
+  return fetch(TRIAL_CFG.worker + '/license/activate', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store',
+    body: JSON.stringify({key: TRIAL_CFG.slug, code: code, device: device})
+  }).then(function(r){ return r.json(); }).catch(function(){ return {ok:false, message:'مش قادر أتصل بالسيرفر. جرب تاني.'}; });
+}
+
+/* ---------- نصوص ---------- */
 function trialHoursWord(n){
   if(n === 1) return 'ساعة';
   if(n === 2) return 'ساعتين';
@@ -1587,20 +1647,11 @@ function trialDaysWord(n){
   if(n >= 3 && n <= 10) return n + ' أيام';
   return n + ' يوم';
 }
-/* نص العد التنازلي بالعربي (الوقت بس) */
 function trialLeftText(left){
   var mins = Math.max(1, Math.ceil(left / 60000));
-  var d = Math.floor(mins / 1440);
-  var h = Math.floor((mins % 1440) / 60);
-  var m = mins % 60;
-  if(d >= 1){
-    if(h === 0) return trialDaysWord(d);
-    return trialDaysWord(d) + ' و ' + trialHoursWord(h);
-  }
-  if(h >= 1){
-    if(m === 0) return trialHoursWord(h);
-    return trialHoursWord(h) + ' و ' + m + ' دقيقة';
-  }
+  var d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+  if(d >= 1){ if(h === 0) return trialDaysWord(d); return trialDaysWord(d) + ' و ' + trialHoursWord(h); }
+  if(h >= 1){ if(m === 0) return trialHoursWord(h); return trialHoursWord(h) + ' و ' + m + ' دقيقة'; }
   return m + ' دقيقة';
 }
 function trialWhatsAppUrl(){
@@ -1610,14 +1661,13 @@ function trialWhatsAppUrl(){
 function trialBtnStyle(){
   return 'flex:none;background:#25D366;color:#04310f;text-decoration:none;font-weight:800;padding:6px 12px;border-radius:9px;font-size:12.5px';
 }
+
+/* ---------- الشريط ---------- */
 function trialHideBar(){
-  if(trialBarEl){
-    trialBarEl.remove(); trialBarEl = null;
-    try{ document.body.style.paddingTop = ''; }catch(e){}
-  }
+  if(trialBarEl){ trialBarEl.remove(); trialBarEl = null; try{ document.body.style.paddingTop = ''; }catch(e){} }
 }
 function trialBar(left){
-  if(trialLocked) return;
+  if(trialLocked || trialActivated) return;
   var urgent = left <= TRIAL_CFG.warnHours * 3600000;
   var t = trialLeftText(left);
   var txt = urgent ? ('التجربة خلاص بتخلص، فاضل ' + t) : ('فاضل ' + t + ' على التجربة المجانية');
@@ -1631,16 +1681,10 @@ function trialBar(left){
     var btn = trialBarEl.querySelector('.tb-btn');
     if(urgent && !btn){
       var a = document.createElement('a');
-      a.className = 'tb-btn';
-      a.href = trialWhatsAppUrl();
-      a.target = '_blank';
-      a.rel = 'noopener';
-      a.setAttribute('style', trialBtnStyle());
-      a.textContent = 'اشترك دلوقتي';
+      a.className = 'tb-btn'; a.href = trialWhatsAppUrl(); a.target = '_blank'; a.rel = 'noopener';
+      a.setAttribute('style', trialBtnStyle()); a.textContent = 'اشترك دلوقتي';
       trialBarEl.appendChild(a);
-    } else if(!urgent && btn){
-      btn.remove();
-    }
+    } else if(!urgent && btn){ btn.remove(); }
     return;
   }
   var el = document.createElement('div');
@@ -1652,7 +1696,8 @@ function trialBar(left){
   trialBarEl = el;
   try{ document.body.style.paddingTop = el.offsetHeight + 'px'; }catch(e){}
 }
-/* شاشة صغيرة لو النت مقطوع قبل ما نعرف بداية التجربة */
+
+/* ---------- شاشة النت ---------- */
 function trialNeedNet(){
   if(trialNetEl || trialLocked) return;
   var el = document.createElement('div');
@@ -1660,73 +1705,134 @@ function trialNeedNet(){
   el.setAttribute('style', 'position:fixed;inset:0;z-index:2147483000;background:#032B5A;color:#fff;display:flex;align-items:center;justify-content:center;padding:22px;direction:rtl;text-align:center');
   el.innerHTML = '<div style="max-width:360px">'
     + '<h1 style="margin:0 0 10px;font-size:19px;font-weight:800">محتاج نت مرة واحدة</h1>'
-    + '<p style="margin:0 0 16px;font-size:14px;line-height:1.9;opacity:.9">عشان نأكد بداية فترة التجربة، لازم نتصل بالسيرفر مرة واحدة. وصّل النت واضغط حاول تاني.</p>'
+    + '<p style="margin:0 0 16px;font-size:14px;line-height:1.9;opacity:.9">عشان نأكد حالة النسخة، لازم نتصل بالسيرفر مرة واحدة. وصّل النت واضغط حاول تاني.</p>'
     + '<button type="button" id="trialRetry" style="background:#25D366;color:#04310f;font-weight:800;padding:13px 20px;border-radius:13px;border:0;font-family:inherit;font-size:14px;cursor:pointer">حاول تاني</button>'
     + '</div>';
   document.body.appendChild(el);
   trialNetEl = el;
   el.querySelector('#trialRetry').addEventListener('click', function(){ trialTick(); });
 }
-function trialHideNet(){
-  if(trialNetEl){ trialNetEl.remove(); trialNetEl = null; }
-}
-function trialLock(){
+function trialHideNet(){ if(trialNetEl){ trialNetEl.remove(); trialNetEl = null; } }
+
+/* ---------- القفل ---------- */
+function trialLock(reason){
   if(trialLocked) return;
   trialLocked = true;
   trialHideBar();
   trialHideNet();
-  if(trialTimer){ clearInterval(trialTimer); trialTimer = null; }
   try{ document.body.style.overflow = 'hidden'; }catch(e){}
+  var revoked = (reason === 'revoked');
   var el = document.createElement('div');
   el.id = 'trialLock';
   el.setAttribute('style', 'position:fixed;inset:0;z-index:2147483647;background:#032B5A;color:#fff;display:flex;align-items:center;justify-content:center;padding:22px;direction:rtl;overflow:auto');
   el.innerHTML =
       '<div style="max-width:420px;width:100%;text-align:center">'
-    + '<div style="width:64px;height:64px;margin:0 auto 16px;border-radius:18px;background:rgba(255,255,255,.10);display:flex;align-items:center;justify-content:center;font-size:30px">⏳</div>'
-    + '<h1 style="margin:0 0 10px;font-size:21px;font-weight:800">انتهت فترة التجربة</h1>'
-    + '<p style="margin:0 0 6px;font-size:14px;line-height:1.9;opacity:.92">التجربة المجانية خلصت بعد ' + TRIAL_CFG.hours + ' ساعة.</p>'
-    + '<p style="margin:0 0 18px;font-size:14px;line-height:1.9;opacity:.92">عملاؤك ووحداتك وملاحظاتك لسه محفوظين على موبايلك. تقدر تصدّر نسخة احتياطية دلوقتي قبل أي حاجة.</p>'
-    + '<a href="' + trialWhatsAppUrl() + '" target="_blank" rel="noopener" style="display:block;text-decoration:none;background:#25D366;color:#04310f;font-weight:800;padding:14px;border-radius:14px;margin-bottom:10px;font-size:15px">اشتري النسخة الكاملة - واتساب</a>'
+    + '<div style="width:64px;height:64px;margin:0 auto 16px;border-radius:18px;background:rgba(255,255,255,.10);display:flex;align-items:center;justify-content:center;font-size:30px">' + (revoked ? '🔒' : '⏳') + '</div>'
+    + '<h1 style="margin:0 0 10px;font-size:21px;font-weight:800">' + (revoked ? 'التفعيل اتلغى' : 'انتهت فترة التجربة') + '</h1>'
+    + '<p style="margin:0 0 6px;font-size:14px;line-height:1.9;opacity:.92">' + (revoked ? 'النسخة دي كانت مفعلة، والتفعيل اتلغى. كلم مزوون لو في حاجة.' : ('التجربة المجانية خلصت بعد ' + TRIAL_CFG.hours + ' ساعة.')) + '</p>'
+    + '<p style="margin:0 0 16px;font-size:14px;line-height:1.9;opacity:.92">عملاؤك ووحداتك وملاحظاتك لسه محفوظين على موبايلك.</p>'
+    + '<a href="' + trialWhatsAppUrl() + '" target="_blank" rel="noopener" style="display:block;text-decoration:none;background:#25D366;color:#04310f;font-weight:800;padding:14px;border-radius:14px;margin-bottom:14px;font-size:15px">اشتري النسخة الكاملة - واتساب</a>'
+    + '<div style="text-align:right;margin:0 0 6px;font-weight:800;font-size:13.5px">عندك كود تفعيل؟</div>'
+    + '<div style="display:flex;gap:8px;margin-bottom:6px">'
+    +   '<input id="trialCode" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" style="flex:1;min-width:0;padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.08);color:#fff;font:700 15px/1 inherit;text-align:center;letter-spacing:2px;direction:ltr">'
+    +   '<button type="button" id="trialActivate" style="flex:none;background:#E0B84C;color:#241A00;font-weight:800;padding:12px 16px;border-radius:12px;border:0;font-family:inherit;font-size:14px;cursor:pointer">تفعيل</button>'
+    + '</div>'
+    + '<div id="trialMsg" style="color:#FFC9C0;font-size:12.5px;min-height:18px;margin-bottom:10px"></div>'
     + '<button type="button" id="trialExport" style="display:block;width:100%;background:transparent;color:#fff;font-weight:800;padding:13px;border-radius:14px;border:1px solid rgba(255,255,255,.35);font-family:inherit;font-size:14px;cursor:pointer">تصدير نسخة احتياطية من بياناتي</button>'
-    + '<p style="margin:16px 0 0;font-size:12px;line-height:1.8;opacity:.75">بعد الشراء بنفتحلك النسخة الكاملة، وترجّع بياناتك من النسخة الاحتياطية في ثانية.</p>'
+    + '<p style="margin:16px 0 0;font-size:12px;line-height:1.8;opacity:.75">الكود بيتسجل على جهاز واحد. بعد التفعيل بياناتك تفضل زي ما هي.</p>'
     + '</div>';
   document.body.appendChild(el);
   var b = el.querySelector('#trialExport');
   if(b) b.addEventListener('click', function(){ try{ exportBackup(); }catch(e){} });
+  var btn = el.querySelector('#trialActivate');
+  if(btn) btn.addEventListener('click', function(){ trialDoActivate(btn); });
+  var inp = el.querySelector('#trialCode');
+  if(inp) inp.addEventListener('keydown', function(e){ if(e.key === 'Enter') trialDoActivate(btn); });
 }
+function trialDoActivate(btn){
+  var inp = document.querySelector('#trialCode');
+  var msg = document.querySelector('#trialMsg');
+  var code = (inp && inp.value || '').trim().toUpperCase();
+  if(code.length < 6){ if(msg) msg.textContent = 'اكتب الكود كامل'; return; }
+  if(btn){ btn.disabled = true; btn.textContent = '...'; }
+  if(msg) msg.textContent = '';
+  trialDevice().then(function(device){
+    return trialActivateCode(code, device);
+  }).then(function(j){
+    if(btn){ btn.disabled = false; btn.textContent = 'تفعيل'; }
+    if(j && j.ok){
+      trialActivated = true;
+      var st = trialRead(); st.activated = true; trialWrite(st);
+      trialUnlock();
+      try{ toast('تم تفعيل النسخة'); }catch(e){}
+      return;
+    }
+    if(msg) msg.textContent = (j && j.message) ? j.message : 'الكود غلط';
+  }).catch(function(){
+    if(btn){ btn.disabled = false; btn.textContent = 'تفعيل'; }
+    if(msg) msg.textContent = 'مش قادر أتصل بالسيرفر. جرب تاني.';
+  });
+}
+function trialUnlock(){
+  trialLocked = false;
+  trialActivated = true;
+  var el = document.querySelector('#trialLock');
+  if(el) el.remove();
+  try{ document.body.style.overflow = ''; }catch(e){}
+  trialHideBar();
+  trialHideNet();
+  if(!trialTimer) trialTimer = setInterval(trialTick, 60000);
+}
+
+/* ---------- الحلقة ---------- */
 function trialApply(left){
-  if(left <= 0){ trialLock(); return; }
+  if(trialActivated){ trialUnlock(); return; }
+  if(left <= 0){ trialLock('expired'); return; }
   trialHideNet();
   trialBar(left);
 }
 function trialTick(){
-  trialServerStart().then(function(srv){
-    var st = trialRead();
-    if(srv){
-      st.startAt = srv.startAt;
-      st.last = srv.now;
-      st.src = 'server';
-      trialWrite(st);
-      trialApply(st.startAt + TRIAL_CFG.hours * 3600000 - srv.now);
-      return;
-    }
-    /* النت مقطوع */
-    if(!st.startAt){
-      /* مفيش بداية معروفة: مش بنفتح تجربة جديدة، بنطلب نت */
-      trialNeedNet();
-      return;
-    }
-    var now = Date.now();
-    if(st.last && now < st.last - 60000) now = st.last;  /* ساعة الجهاز اترجعت لورا */
-    if(!st.last || now > st.last){ st.last = now; trialWrite(st); }
-    trialApply(st.startAt + TRIAL_CFG.hours * 3600000 - now);
+  trialDevice().then(function(device){
+    trialServerStart().then(function(srv){
+      var st = trialRead();
+      var now;
+      if(srv){
+        st.startAt = srv.startAt; st.last = srv.now; st.src = 'server';
+        trialWrite(st); now = srv.now;
+      } else {
+        now = Date.now();
+        if(st.last && now < st.last - 60000) now = st.last;
+        if(!st.last || now > st.last){ st.last = now; trialWrite(st); }
+      }
+      trialLicenseState(device).then(function(state){
+        if(state === 'activated'){
+          trialActivated = true;
+          var s2 = trialRead(); s2.activated = true; trialWrite(s2);
+          trialUnlock();
+          return;
+        }
+        if(state === 'revoked'){
+          trialActivated = false;
+          var s3 = trialRead(); s3.activated = false; trialWrite(s3);
+          trialLock('revoked');
+          return;
+        }
+        if(state === 'unknown'){
+          /* النت مقطوع: لو كانت مفعلة قبل كده سيبها مفتوحة */
+          if(st.activated){ trialUnlock(); return; }
+        } else {
+          trialActivated = false;
+          var s4 = trialRead(); s4.activated = false; trialWrite(s4);
+        }
+        if(!st.startAt){ trialNeedNet(); return; }
+        trialApply(st.startAt + TRIAL_CFG.hours * 3600000 - now);
+      });
+    });
   });
 }
 trialTick();
 trialTimer = setInterval(trialTick, 60000);
-document.addEventListener('visibilitychange', function(){
-  if(document.visibilityState === 'visible') trialTick();
-});
+document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'visible') trialTick(); });
 window.addEventListener('focus', function(){ trialTick(); });
 
 })();
