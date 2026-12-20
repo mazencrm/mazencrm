@@ -1600,21 +1600,21 @@ function trialDaysWord(n){
   if(n >= 3 && n <= 10) return n + ' أيام';
   return n + ' يوم';
 }
-/* نص العد التنازلي بالعربي */
+/* نص العد التنازلي بالعربي (الوقت بس) */
 function trialLeftText(left){
   var mins = Math.max(1, Math.ceil(left / 60000));
   var d = Math.floor(mins / 1440);
   var h = Math.floor((mins % 1440) / 60);
   var m = mins % 60;
   if(d >= 1){
-    if(h === 0) return 'التجربة فاضلة ' + trialDaysWord(d);
-    return 'التجربة فاضلة ' + trialDaysWord(d) + ' و ' + trialHoursWord(h);
+    if(h === 0) return trialDaysWord(d);
+    return trialDaysWord(d) + ' و ' + trialHoursWord(h);
   }
   if(h >= 1){
-    if(m === 0) return 'التجربة فاضلة ' + trialHoursWord(h);
-    return 'التجربة فاضلة ' + trialHoursWord(h) + ' و ' + m + ' دقيقة';
+    if(m === 0) return trialHoursWord(h);
+    return trialHoursWord(h) + ' و ' + m + ' دقيقة';
   }
-  return 'التجربة فاضلة ' + m + ' دقيقة';
+  return m + ' دقيقة';
 }
 function trialHideBar(){
   if(trialBarEl){
@@ -1625,8 +1625,8 @@ function trialHideBar(){
 function trialBar(left){
   if(trialLocked) return;
   var urgent = left <= TRIAL_CFG.warnHours * 3600000;
-  var txt = trialLeftText(left);
-  if(urgent) txt = 'التجربة بتخلص قريب — ' + txt;
+  var t = trialLeftText(left);
+  var txt = urgent ? ('التجربة خلاص بتخلص، فاضل ' + t) : ('فاضل ' + t + ' على التجربة المجانية');
   var bg = urgent ? '#B34100' : '#0B2B46';
   var bd = urgent ? '#B34100' : 'rgba(255,255,255,.14)';
   if(trialBarEl){
