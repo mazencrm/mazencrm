@@ -1589,11 +1589,19 @@ function trialWhatsAppUrl(){
   return 'https://wa.me/' + TRIAL_CFG.buyPhone + '?text=' + encodeURIComponent(msg);
 }
 function trialHideWarn(){
-  if(trialWarnEl){ trialWarnEl.remove(); trialWarnEl = null; }
+  if(trialWarnEl){
+    trialWarnEl.remove(); trialWarnEl = null;
+    try{ document.body.style.paddingTop = ''; }catch(e){}
+  }
+}
+function trialHoursWord(n){
+  if(n >= 3 && n <= 10) return 'ساعات';
+  if(n === 2) return 'ساعتين';
+  return 'ساعة';
 }
 function trialWarn(hours){
   if(trialLocked) return;
-  var txt = 'فاضل ' + hours + ' ساعة في التجربة';
+  var txt = 'فاضل ' + hours + ' ' + trialHoursWord(hours) + ' في التجربة';
   if(trialWarnEl){
     var t = trialWarnEl.querySelector('.tw-txt');
     if(t) t.textContent = txt;
@@ -1606,6 +1614,7 @@ function trialWarn(hours){
     + '<a href="' + trialWhatsAppUrl() + '" target="_blank" rel="noopener" style="flex:none;background:#25D366;color:#04310f;text-decoration:none;font-weight:800;padding:7px 12px;border-radius:9px">اشترك دلوقتي</a>';
   document.body.appendChild(el);
   trialWarnEl = el;
+  try{ document.body.style.paddingTop = el.offsetHeight + 'px'; }catch(e){}
 }
 function trialLock(){
   if(trialLocked) return;
