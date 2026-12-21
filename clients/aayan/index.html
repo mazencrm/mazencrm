@@ -404,7 +404,8 @@ var APP_VERSION = '2.0';
 var UNITS_LABEL_DEFAULT = 'وحدات الرحمة';
 
 /* ============ التخزين ============ */
-var KEY = 'trial.aayan.v1';
+var KEY = 'crm.aayan.v1';
+var LEGACY_KEY = 'trial.aayan.v1';
 var C_STATUS = ['جديد','بيتابع','متفاوض','تم البيع'];
 var P_STATUS = ['متاح','محجوز','مباع'];
 var C_SRC = ['إعلانات فيسبوك','واتساب','الشركة'];
@@ -416,8 +417,19 @@ var db = { clients: [], lands: [], units: [], settings: { name: '', phone: '', l
 var state = { tab: 'clients', q: '', filter: 'all' };
 
 function load(){
+  var migrated = false;
   try{
     var raw = localStorage.getItem(KEY);
+    if(!raw){
+      /* ترحيل: النسخ القديمة كانت بتشارك مفتاح التجربة مع بيانات التطبيق */
+      try{
+        var leg = localStorage.getItem(LEGACY_KEY);
+        if(leg){
+          var dl = JSON.parse(leg);
+          if(dl && (Array.isArray(dl.clients) || Array.isArray(dl.lands) || Array.isArray(dl.units))){ raw = leg; migrated = true; }
+        }
+      }catch(e2){}
+    }
     if(!raw) return;
     var d = JSON.parse(raw);
     db.clients = Array.isArray(d.clients) ? d.clients : [];
@@ -425,6 +437,7 @@ function load(){
     db.units   = Array.isArray(d.units)   ? d.units   : [];
     db.settings = normSettings(d.settings);
   }catch(e){ /* بيانات تالفة: نبدأ فاضي بدل ما نقفل التطبيق */ }
+  if(migrated){ save(); }
 }
 var saveWarned = false;
 function save(){
