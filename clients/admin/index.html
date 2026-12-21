@@ -72,6 +72,7 @@
             <th>المكتب</th>
             <th>الحالة</th>
             <th>أول فتح</th>
+            <th>الاستخدام</th>
             <th>فاضل</th>
             <th>التفعيل</th>
             <th>تعديل المدة</th>
@@ -198,6 +199,26 @@ function licCell(o){
   return html;
 }
 
+
+function cairoToday(){
+  try{ return new Date().toLocaleDateString('en-CA', {timeZone:'Africa/Cairo'}); }
+  catch(e){ return new Date().toISOString().slice(0,10); }
+}
+function useCell(a){
+  a = a || {};
+  if(!a.lastAt) return '<span class="pill not_started">لسه مفتحش</span>';
+  var diff = 0;
+  try{ diff = Math.round((Date.parse(cairoToday()) - Date.parse(a.day)) / 86400000); }catch(e){}
+  if(!isFinite(diff) || diff < 0) diff = 0;
+  var when = diff <= 0 ? 'النهاردة' : (diff === 1 ? 'إمبارح' : 'من ' + diff + ' أيام');
+  var opens = (a.opensToday > 0)
+    ? ('فتح النهاردة ' + (a.opensToday === 1 ? 'مرة' : a.opensToday + ' مرات'))
+    : 'مفتحش النهاردة';
+  var time = '';
+  try{ time = new Intl.DateTimeFormat('ar-EG', {hour:'2-digit', minute:'2-digit', hour12:true, timeZone:'Africa/Cairo'}).format(new Date(a.lastAt)); }catch(e){}
+  return '<span class="name">' + when + '</span><span class="lic">' + opens + (time ? ' · ' + time : '') + '</span>';
+}
+
 function render(offices){
   var rows = offices.map(function(o){
     var st = o.state || 'not_started';
@@ -207,6 +228,7 @@ function render(offices){
       + '<td><span class="name">' + o.name + '</span><span class="key">' + o.key + '</span></td>'
       + '<td><span class="pill ' + cls + '">' + stateLabel(st) + '</span></td>'
       + '<td>' + whenText(o.startedAt) + '</td>'
+      + '<td>' + useCell(o.activity) + '</td>'
       + '<td class="left ' + cls + '">' + left + '</td>'
       + '<td>' + licCell(o) + '</td>'
       + '<td><div class="btns">'
