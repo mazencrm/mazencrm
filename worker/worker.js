@@ -272,6 +272,16 @@ const TRIAL_OFFICES = [
   ['elfady', 'الفادى للعقارات'],
 ];
 const TRIAL_KEYS = TRIAL_OFFICES.map(function (o) { return o[0]; });
+const ACTIVITY_KEYS = TRIAL_KEYS.concat(['mazen']);
+
+/* يوم القاهرة بصيغة YYYY-MM-DD */
+function cairoDay(ms) {
+  try {
+    return new Date(ms).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+  } catch (e) {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
 const TRIAL_HOURS = 48;
 
 function adminPinOf(request, url) {
@@ -318,6 +328,26 @@ async function adminGate(request, env, url) {
   return bad('unauthorized', 401);
 }
 
+/* ---------- نبضة النشاط: المكتب فتح التطبيق ---------- */
+async function handleActivity(request, env) {
+  const body = await readJson(request);
+  const key = String((body && body.key) || '').trim();
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return bad('key');
+  if (ACTIVITY_KEYS.indexOf(key) === -1) return bad('key');
+  const now = Date.now();
+  const day = cairoDay(now);
+  const row = await env.DB.prepare('SELECT day, day_n FROM activity WHERE key = ?1').bind(key).first();
+  let n = 1;
+  if (!row) {
+    await env.DB.prepare('INSERT INTO activity (key, last_at, day, day_n) VALUES (?1, ?2, ?3, 1)').bind(key, now, day).run();
+  } else {
+    n = (row.day === day) ? Number(row.day_n) + 1 : 1;
+    await env.DB.prepare('UPDATE activity SET last_at = ?1, day = ?2, day_n = ?3 WHERE key = ?4')
+      .bind(now, day, n, key).run();
+  }
+  return json({ ok: true, key: key, day: day, opensToday: n });
+}
+
 async function handleAdminTrials(request, env, url) {
   const gate = await adminGate(request, env, url);
   if (gate) return gate;
@@ -327,7 +357,11 @@ async function handleAdminTrials(request, env, url) {
   const lic = {};
   const lr = await env.DB.prepare('SELECT key, code, device_id, activated_at, revoked FROM licenses').all();
   for (const r of (lr.results || [])) lic[r.key] = r;
+  const act = {};
+  const ar = await env.DB.prepare('SELECT key, last_at, day, day_n FROM activity').all();
+  for (const r of (ar.results || [])) act[r.key] = r;
   const now = Date.now();
+  const today = cairoDay(now);
   const offices = TRIAL_OFFICES.map(function (o) {
     const st = map[o[0]];
     const L = lic[o[0]] || null;
@@ -340,8 +374,15 @@ async function handleAdminTrials(request, env, url) {
       else if (L.device_id) licState = 'activated';
       else licState = 'unbound';
     }
+    const A = act[o[0]] || null;
     return {
       key: o[0], name: o[1], startedAt: st || null, leftMs: left, state: state,
+      activity: {
+        lastAt: A ? Number(A.last_at) : null,
+        day: A ? String(A.day) : null,
+        opensToday: (A && String(A.day) === today) ? Number(A.day_n) : 0,
+        today: today,
+      },
       license: {
         state: licState,
         code: L ? String(L.code) : '',
@@ -556,6 +597,9 @@ export default {
         case '/license/activate':
           if (!await rateLimit(env, 'act|' + ip, 10, HOUR)) return tooMany();
           return handleLicenseActivate(request, env);
+        case '/activity':
+          if (!await rateLimit(env, 'act2|' + ip, 120, MIN)) return tooMany();
+          return handleActivity(request, env);
         case '/admin/license':
           if (!await rateLimit(env, 'adm|' + ip, 60, MIN)) return tooMany();
           return handleAdminLicense(request, env, null);
