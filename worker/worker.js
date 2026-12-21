@@ -111,6 +111,51 @@ function isDeviceId(s) {
   return typeof s === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(s);
 }
 
+/* ---------- حماية: نطاقات خدمات الإشعارات المعروفة بس ---------- */
+const PUSH_HOSTS = [
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'push.services.mozilla.com',
+  'web.push.apple.com',
+  'notify.windows.com',
+];
+function isPushEndpoint(u) {
+  try {
+    const x = new URL(String(u));
+    if (x.protocol !== 'https:') return false;
+    const h = x.hostname.toLowerCase();
+    return PUSH_HOSTS.some(function (d) { return h === d || h.endsWith('.' + d); });
+  } catch (e) { return false; }
+}
+
+/* ---------- حد الطلبات (rate limit) — جدول rate_limits ---------- */
+async function rateLimit(env, bucket, limit, windowSec) {
+  try {
+    const now = Date.now();
+    const win = Math.floor(now / (windowSec * 1000));
+    const k = bucket + '|' + win;
+    const resetAt = (win + 1) * windowSec * 1000;
+    await env.DB.prepare(
+      'INSERT INTO rate_limits (k, n, reset_at) VALUES (?1, 1, ?2) ' +
+      'ON CONFLICT(k) DO UPDATE SET n = n + 1'
+    ).bind(k, resetAt).run();
+    const row = await env.DB.prepare('SELECT n FROM rate_limits WHERE k = ?1').bind(k).first();
+    if (Math.random() < 0.02) {
+      env.DB.prepare('DELETE FROM rate_limits WHERE reset_at < ?1').bind(now).run().catch(function () {});
+    }
+    return !row || Number(row.n) <= limit;
+  } catch (e) {
+    return true; // الجدول لسه مش موجود؟ ما نكسرش الخدمة
+  }
+}
+function tooMany() {
+  return new Response(JSON.stringify({ ok: false, error: 'rate_limited', message: 'طلبات كتير. جرب بعد شوية.' }), {
+    status: 429,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '60', ...corsHeaders() },
+  });
+}
+
 async function readJson(req) {
   try {
     const t = await req.text();
@@ -145,7 +190,7 @@ async function handleLicenseActivate(request, env) {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(device)) return bad('device');
 
   const row = await env.DB.prepare('SELECT code, device_id, revoked FROM licenses WHERE key = ?1').bind(key).first();
-  if (!row) return json({ ok: false, error: 'no_license', message: 'مفيش كود تفعيل للنسخة دي' }, 404);
+  if (!row) return json({ ok: false, error: 'bad_code', message: 'الكود غلط' }, 401);
   if (String(row.code).toUpperCase() !== code) {
     return json({ ok: false, error: 'bad_code', message: 'الكود غلط' }, 401);
   }
@@ -226,12 +271,13 @@ const TRIAL_OFFICES = [
   ['mediazoone', 'ميديا زون للاستثمار العقاري'],
   ['elfady', 'الفادى للعقارات'],
 ];
+const TRIAL_KEYS = TRIAL_OFFICES.map(function (o) { return o[0]; });
 const TRIAL_HOURS = 48;
 
 function adminPinOf(request, url) {
+  /* الرقم السري ييجي في الهيدر بس — ممنوع في الـURL عشان ما يتسجلش في اللوجز */
   const h = (request && request.headers && request.headers.get('X-Admin-Pin')) || '';
-  const q = url ? (url.searchParams.get('pin') || '') : '';
-  return String(h || q).trim();
+  return String(h).trim();
 }
 function adminOk(request, url, env) {
   const real = String(env.ADMIN_PIN || '');
@@ -340,6 +386,8 @@ async function handleTrialStart(request, env, url) {
   }
   key = key.trim().slice(0, 64);
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return bad('key');
+  /* مفتاح مكتب معروف بس — يمنع أي حد يملأ قاعدة البيانات بصفوف وهمية */
+  if (TRIAL_KEYS.indexOf(key) === -1) return bad('key');
 
   const now = Date.now();
   await env.DB.prepare(
@@ -357,7 +405,7 @@ async function handleSubscribe(req, env) {
   const endpoint = String(sub.endpoint || '');
   const p256dh = String((sub.keys && sub.keys.p256dh) || '');
   const auth = String((sub.keys && sub.keys.auth) || '');
-  if (!/^https:\/\//.test(endpoint) || !p256dh || !auth) return bad('subscription');
+  if (!isPushEndpoint(endpoint) || !p256dh || !auth) return bad('subscription');
   if (endpoint.length > 900 || p256dh.length > 200 || auth.length > 100) return bad('subscription too long');
 
   await env.DB.prepare(
@@ -397,7 +445,8 @@ async function handleSync(req, env) {
       env.DB.prepare(
         `INSERT INTO followups (id, device, name, due_at, notify_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(id) DO UPDATE SET name = ?3, due_at = ?4, notify_at = ?5, updated_at = ?6`
+         ON CONFLICT(id) DO UPDATE SET name = ?3, due_at = ?4, notify_at = ?5, updated_at = ?6
+         WHERE followups.device = ?2`
       ).bind(id, body.device, name, dueAt, dueAt - ALERT_LEAD_MS, now)
     );
   }
@@ -481,25 +530,58 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
 
+    const ip = clientIpOf(request);
+    const MIN = 60, HOUR = 3600;
+
     if (request.method === 'POST') {
       switch (url.pathname) {
-        case '/subscribe': return handleSubscribe(request, env);
-        case '/unsubscribe': return handleUnsubscribe(request, env);
-        case '/sync': return handleSync(request, env);
-        case '/test': return handleTest(request, env);
-        case '/trial/start': return handleTrialStart(request, env, null);
-        case '/admin/extend': return handleAdminExtend(request, env, null);
-        case '/license/activate': return handleLicenseActivate(request, env);
-        case '/admin/license': return handleAdminLicense(request, env, null);
+        case '/subscribe':
+          if (!await rateLimit(env, 'sub|' + ip, 30, MIN)) return tooMany();
+          return handleSubscribe(request, env);
+        case '/unsubscribe':
+          if (!await rateLimit(env, 'unsub|' + ip, 30, MIN)) return tooMany();
+          return handleUnsubscribe(request, env);
+        case '/sync':
+          if (!await rateLimit(env, 'sync|' + ip, 120, MIN)) return tooMany();
+          return handleSync(request, env);
+        case '/test':
+          if (!await rateLimit(env, 'test|' + ip, 10, MIN)) return tooMany();
+          return handleTest(request, env);
+        case '/trial/start':
+          if (!await rateLimit(env, 'trial|' + ip, 30, MIN)) return tooMany();
+          return handleTrialStart(request, env, null);
+        case '/admin/extend':
+          if (!await rateLimit(env, 'adm|' + ip, 60, MIN)) return tooMany();
+          return handleAdminExtend(request, env, null);
+        case '/license/activate':
+          if (!await rateLimit(env, 'act|' + ip, 10, HOUR)) return tooMany();
+          return handleLicenseActivate(request, env);
+        case '/admin/license':
+          if (!await rateLimit(env, 'adm|' + ip, 60, MIN)) return tooMany();
+          return handleAdminLicense(request, env, null);
       }
     }
 
     if (request.method === 'GET') {
-      if (url.pathname === '/pending') return handlePending(url, env);
+      if (url.pathname === '/pending') {
+        const dev = String(url.searchParams.get('k') || '').slice(0, 64);
+        if (!await rateLimit(env, 'pend|' + ip, 120, MIN)) return tooMany();
+        if (dev && !await rateLimit(env, 'penddev|' + dev, 60, MIN)) return tooMany();
+        return handlePending(url, env);
+      }
       if (url.pathname === '/health') return json({ ok: true, service: 'crm-push', at: Date.now() });
-      if (url.pathname === '/trial/start') return handleTrialStart(null, env, url);
-      if (url.pathname === '/admin/trials') return handleAdminTrials(request, env, url);
-      if (url.pathname === '/license/status') return handleLicenseStatus(env, url);
+      if (url.pathname === '/trial/start') {
+        if (!await rateLimit(env, 'trial|' + ip, 30, MIN)) return tooMany();
+        return handleTrialStart(null, env, url);
+      }
+      if (url.pathname === '/admin/trials') {
+        if (!await rateLimit(env, 'adm|' + ip, 60, MIN)) return tooMany();
+        return handleAdminTrials(request, env, url);
+      }
+      if (url.pathname === '/license/status') {
+        if (!await rateLimit(env, 'stat|' + ip, 120, MIN)) return tooMany();
+        return handleLicenseStatus(env, url);
+      }
     }
 
     return bad('not found', 404);
