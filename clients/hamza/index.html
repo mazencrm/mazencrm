@@ -1868,5 +1868,27 @@ if ('serviceWorker' in navigator) {
   setTimeout(hide, 4850);
 })();
 </script>
+
+<script>
+/* نبضة نشاط: التطبيق اتفتح. مفيش أي بيانات عملاء ولا أرقام — مفتاح المكتب ووقت الفتح بس. */
+(function(){
+  var ACTIVITY_WORKER = 'https://crm-trial.mazentrader144.workers.dev';
+  var ACTIVITY_KEY = 'hamza';
+  function ping(){
+    try{
+      fetch(ACTIVITY_WORKER + '/activity', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({key: ACTIVITY_KEY}),
+        cache: 'no-store',
+        keepalive: true
+      }).catch(function(){});
+    }catch(e){}
+  }
+  function go(){ setTimeout(ping, 1200); }
+  if(document.readyState === 'complete') go();
+  else window.addEventListener('load', go);
+})();
+</script>
 </body>
 </html>
