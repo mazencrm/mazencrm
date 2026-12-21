@@ -270,6 +270,7 @@ const TRIAL_OFFICES = [
   ['jasan', 'جاسان العقارية'],
   ['mediazoone', 'ميديا زون للاستثمار العقاري'],
   ['elfady', 'الفادى للعقارات'],
+  ['walkthrough', 'نسخة تجربة (مزوون)'],
 ];
 const TRIAL_KEYS = TRIAL_OFFICES.map(function (o) { return o[0]; });
 const ACTIVITY_KEYS = TRIAL_KEYS.concat(['mazen']);
