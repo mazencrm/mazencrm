@@ -12,7 +12,7 @@ database_id = "0fcce1e1-72cf-42c0-a602-05ec1ba23f38"
 
 [vars]
 VAPID_PUBLIC = "BGwdYQIfCqt7KzO9-Y3fnl3f9adcJFILvEgCKlq0buHpeMxHtpcwmneFy2BGG0qLcKHmZ2YHAAJi-HxK_BQ17cU"
-VAPID_SUBJECT = "mailto:mazentrader144@gmail.com"
+VAPID_SUBJECT = "mailto:mazencrm@users.noreply.github.com"
 
 [triggers]
 crons = ["* * * * *"]
