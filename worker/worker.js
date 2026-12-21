@@ -100,7 +100,7 @@ async function sendPush(row, env) {
     headers: {
       'Authorization': auth,
       'TTL': '3600',
-      'Urgency': 'normal',
+      'Urgency': 'high',
     },
   });
   return res;
