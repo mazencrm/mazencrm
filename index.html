@@ -323,6 +323,8 @@ input,select,textarea{font-family:inherit}
 <main>
   <section class="summary" id="summary" aria-label="ملخص سريع"></section>
   <section class="pushbar" id="pushBar" hidden></section>
+  <section class="pushbar" id="restoreBar" hidden></section>
+  <section class="pushbar" id="exportBar" hidden></section>
   <section class="installbar" id="installBar" hidden></section>
   <section class="toolbar">
     <div class="search">
@@ -430,6 +432,7 @@ var saveWarned = false;
 function save(){
   try{
     localStorage.setItem(KEY, JSON.stringify({v:1, savedAt:new Date().toISOString(), settings:db.settings, clients:db.clients, lands:db.lands, units:db.units}));
+    snapshotSoon();
     syncSoon();
   }catch(e){
     if(!saveWarned){ saveWarned = true; toast('المتصفح مش بيسمح بالحفظ. اعمل نسخة احتياطية'); }
@@ -1046,6 +1049,10 @@ function openSettings(){
     +   '<div class="set-actions"><button class="btn btn-ghost" id="setExport" type="button">تصدير البيانات</button>'
     +   '<button class="btn btn-ghost" id="setImport" type="button">استيراد نسخة</button></div>'
     +   '<p class="hint" style="margin-top:8px">التصدير بينزّل ملف فيه كل العملاء والوحدات والإعدادات.</p></div>'
+    + '<div class="set-sec"><h3>النسخ التلقائية على الجهاز</h3>'
+    +   '<div class="set-actions"><button class="btn btn-ghost" id="setRestore" type="button">استرجاع آخر نسخة</button></div>'
+    +   '<div id="snapList" class="hint" style="margin-top:8px">…</div>'
+    +   '<p class="hint" style="margin-top:6px">نسخة تلقائية بتتحفظ على الجهاز مع كل تعديل (آخر ٢٠ نسخة). النسخ دي مش بتتمسح لو المتصفح مسح بيانات الموقع.</p></div>'
     + '<div class="set-sec"><h3>التطبيق</h3>'
     +   '<div class="set-actions"><button class="btn btn-ghost" id="setAbout" type="button">عن التطبيق</button></div></div>';
   $('#sheetFoot').innerHTML = '<button class="btn btn-ghost" id="setCancel" type="button">إغلاق</button>'
@@ -1075,6 +1082,13 @@ function openSettings(){
     closeOverlay('sheet');
     toast('تم حفظ الإعدادات');
   });
+  $('#setRestore').addEventListener('click', function(){
+    bkList(1).then(function(list){
+      if(!list.length){ toast('مفيش نسخة محفوظة على الجهاز'); return; }
+      bkRestore(list[0].ts);
+    });
+  });
+  fillSnapList();
   openOverlay('sheet');
 }
 
@@ -1114,6 +1128,7 @@ function downloadBlob(blob, name){
     a.href = url; a.download = name; a.rel = 'noopener';
     document.body.appendChild(a); a.click();
     setTimeout(function(){ document.body.removeChild(a); URL.revokeObjectURL(url); }, 1500);
+    markExported();
     toast('تم تنزيل النسخة الاحتياطية');
   }catch(e){ toast('التنزيل مش شغال على المتصفح ده'); }
 }
@@ -1135,6 +1150,7 @@ function exportBackup(){
     try{ can = navigator.canShare({files:[file]}); }catch(e){ can = false; }
     if(can){
       navigator.share({files:[file], title: name}).then(function(){
+        markExported();
         toast('اختار «حفظ في الملفات» عشان تحتفظ بالنسخة');
       }).catch(function(err){
         if(err && err.name === 'AbortError') return;
@@ -1524,9 +1540,193 @@ function wire(){
   });
 }
 
+
+/* ============ نسخة احتياطية داخلية (IndexedDB) ============ */
+var BK_NAME = 'mazencrm-backup', BK_STORE = 'snapshots', BK_MAX = 20;
+var bkDb = null, bkTimer = null, bkSig = '', bkKeyTs = 0;
+var LAST_EXPORT_KEY = 'mazen.crm.lastExport', EXPORT_SNOOZE_KEY = 'mazen.crm.exportSnooze';
+var WEEK_MS = 7 * 86400000;
+
+function bkOpen(){
+  return new Promise(function(res, rej){
+    if(bkDb) return res(bkDb);
+    if(!window.indexedDB) return rej(new Error('no-idb'));
+    var rq;
+    try{ rq = indexedDB.open(BK_NAME, 1); }catch(e){ return rej(e); }
+    rq.onupgradeneeded = function(){
+      var d = rq.result;
+      if(!d.objectStoreNames.contains(BK_STORE)) d.createObjectStore(BK_STORE, {keyPath: 'ts'});
+    };
+    rq.onsuccess = function(){ bkDb = rq.result; res(bkDb); };
+    rq.onerror = function(){ rej(rq.error || new Error('idb-open')); };
+    rq.onblocked = function(){ rej(new Error('idb-blocked')); };
+  });
+}
+function bkCounts(){ return {clients: db.clients.length, lands: db.lands.length, units: db.units.length}; }
+function bkSignature(){ return JSON.stringify([db.settings, db.clients, db.lands, db.units]); }
+function bkSnapshot(force){
+  var sig = bkSignature();
+  if(!force && sig === bkSig) return Promise.resolve(false);
+  var c = bkCounts();
+  if(!c.clients && !c.lands && !c.units) return Promise.resolve(false);
+  bkSig = sig;
+  var now = Date.now();
+  var key = (bkKeyTs && (now - bkKeyTs) < 60000) ? bkKeyTs : now;
+  var rec = {ts: key, savedAt: new Date().toISOString(), settings: db.settings, clients: db.clients, lands: db.lands, units: db.units, counts: c};
+  return bkOpen().then(function(d){
+    return new Promise(function(res){
+      var tx = d.transaction(BK_STORE, 'readwrite');
+      tx.objectStore(BK_STORE).put(rec);
+      tx.oncomplete = function(){ bkKeyTs = key; res(true); };
+      tx.onerror = function(){ res(false); };
+      tx.onabort = function(){ res(false); };
+    });
+  }).then(function(ok){ if(ok) bkPrune(); return ok; }).catch(function(){ return false; });
+}
+function bkPrune(){
+  return bkOpen().then(function(d){
+    return new Promise(function(res){
+      var tx = d.transaction(BK_STORE, 'readwrite');
+      var st = tx.objectStore(BK_STORE);
+      var keys = [];
+      st.openKeyCursor().onsuccess = function(e){
+        var cur = e.target.result;
+        if(cur){ keys.push(cur.key); cur.continue(); return; }
+        keys.sort(function(a,b){ return a - b; });
+        var extra = keys.length - BK_MAX;
+        for(var i = 0; i < extra; i++) st.delete(keys[i]);
+        res(keys.length);
+      };
+      tx.onerror = function(){ res(0); };
+    });
+  }).catch(function(){ return 0; });
+}
+function bkList(limit){
+  return bkOpen().then(function(d){
+    return new Promise(function(res){
+      var out = [];
+      var tx = d.transaction(BK_STORE, 'readonly');
+      tx.objectStore(BK_STORE).openCursor(null, 'prev').onsuccess = function(e){
+        var cur = e.target.result;
+        if(!cur || (limit && out.length >= limit)) return res(out);
+        out.push(cur.value); cur.continue();
+      };
+      tx.onerror = function(){ res(out); };
+    });
+  }).catch(function(){ return []; });
+}
+function bkGet(ts){
+  return bkOpen().then(function(d){
+    return new Promise(function(res){
+      var tx = d.transaction(BK_STORE, 'readonly');
+      var rq = tx.objectStore(BK_STORE).get(ts);
+      rq.onsuccess = function(){ res(rq.result || null); };
+      rq.onerror = function(){ res(null); };
+    });
+  }).catch(function(){ return null; });
+}
+function bkFmt(ts){
+  var d = new Date(ts);
+  return pad2(d.getDate()) + '/' + pad2(d.getMonth()+1) + '/' + d.getFullYear() + ' · ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+function snapshotSoon(){
+  clearTimeout(bkTimer);
+  bkTimer = setTimeout(function(){ bkSnapshot(false); }, 1800);
+}
+function bkApply(rec){
+  if(!rec) return false;
+  db.settings = normSettings(rec.settings || {});
+  db.clients = Array.isArray(rec.clients) ? rec.clients : [];
+  db.lands = Array.isArray(rec.lands) ? rec.lands : [];
+  db.units = Array.isArray(rec.units) ? rec.units : [];
+  save(); applyBranding(); renderAll();
+  return true;
+}
+function bkRestore(ts){
+  bkGet(ts).then(function(rec){
+    if(!rec){ toast('النسخة مش موجودة'); return; }
+    var c = rec.counts || {clients:(rec.clients||[]).length, lands:(rec.lands||[]).length, units:(rec.units||[]).length};
+    askConfirm({
+      title: 'استرجاع نسخة محفوظة',
+      text: 'نسخة ' + bkFmt(rec.ts) + ' فيها ' + (c.clients||0) + ' عميل و ' + ((c.lands||0)+(c.units||0)) + ' وحدة. هتستبدل البيانات الحالية.',
+      ok: 'استرجاع',
+      danger: false,
+      onYes: function(){
+        bkApply(rec);
+        var bar = $('#restoreBar'); if(bar) bar.hidden = true;
+        closeOverlay('sheet');
+        toast('تم استرجاع نسخة ' + bkFmt(rec.ts));
+      }
+    });
+  });
+}
+function dbEmpty(){ return !db.clients.length && !db.lands.length && !db.units.length; }
+function checkBackupOnBoot(){
+  if(!dbEmpty()) return;
+  bkList(1).then(function(list){
+    if(!list.length) return;
+    var rec = list[0], c = rec.counts || {};
+    var bar = $('#restoreBar');
+    if(!bar) return;
+    bar.hidden = false;
+    bar.className = 'pushbar on';
+    bar.innerHTML = '<span class="pb-txt">لقيت نسخة احتياطية على الجهاز من ' + bkFmt(rec.ts) + ' — ' + (c.clients||0) + ' عميل و ' + ((c.lands||0)+(c.units||0)) + ' وحدة.</span>'
+      + '<span class="pb-actions"><button class="pb-btn" id="rbRestore" type="button">استرجاع</button><button class="pb-btn pb-btn-ghost" id="rbHide" type="button">تجاهل</button></span>';
+    $('#rbRestore').addEventListener('click', function(){ bkRestore(rec.ts); });
+    $('#rbHide').addEventListener('click', function(){ bar.hidden = true; });
+  });
+}
+function lastExportTs(){ try{ return +localStorage.getItem(LAST_EXPORT_KEY) || 0; }catch(e){ return 0; } }
+function markExported(){
+  try{ localStorage.setItem(LAST_EXPORT_KEY, String(Date.now())); }catch(e){}
+  try{ localStorage.removeItem(EXPORT_SNOOZE_KEY); }catch(e){}
+  var b = $('#exportBar'); if(b) b.hidden = true;
+}
+function snoozeExport(days){ try{ localStorage.setItem(EXPORT_SNOOZE_KEY, String(Date.now() + days * 86400000)); }catch(e){} }
+function maybeShowExportBar(){
+  if(dbEmpty()) return;
+  var now = Date.now(), snooze = 0;
+  try{ snooze = +localStorage.getItem(EXPORT_SNOOZE_KEY) || 0; }catch(e){}
+  if(now < snooze) return;
+  var last = lastExportTs();
+  if(last && (now - last) < WEEK_MS) return;
+  var bar = $('#exportBar');
+  if(!bar) return;
+  var days = last ? Math.floor((now - last) / 86400000) : 0;
+  bar.hidden = false;
+  bar.className = 'pushbar';
+  bar.innerHTML = '<span class="pb-txt">' + (last ? ('بقالك ' + days + ' يوم من غير نسخة احتياطية.') : 'معملتش نسخة احتياطية قبل كده.') + ' نزّل نسخة على جهازك.</span>'
+    + '<span class="pb-actions"><button class="pb-btn" id="ebGo" type="button">نزّل نسخة</button><button class="pb-btn pb-btn-ghost" id="ebLater" type="button">بعدين</button></span>';
+  $('#ebGo').addEventListener('click', function(){ exportBackup(); });
+  $('#ebLater').addEventListener('click', function(){ snoozeExport(2); bar.hidden = true; });
+}
+function fillSnapList(){
+  var box = $('#snapList');
+  if(!box) return;
+  box.innerHTML = 'بندوّر على النسخ…';
+  bkList(8).then(function(list){
+    var b2 = $('#snapList');
+    if(!b2) return;
+    if(!list.length){ b2.innerHTML = 'مفيش نسخ محفوظة على الجهاز لحد الآن.'; return; }
+    var h = '';
+    list.forEach(function(rec){
+      var c = rec.counts || {};
+      h += '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--line)">'
+        + '<span>' + bkFmt(rec.ts) + ' — ' + (c.clients||0) + ' عميل · ' + ((c.lands||0)+(c.units||0)) + ' وحدة</span>'
+        + '<button class="btn btn-ghost" type="button" data-ts="' + rec.ts + '" style="flex:none;height:32px;padding:0 10px;font-size:12px">استرجاع</button></div>';
+    });
+    b2.innerHTML = h;
+    $$('#snapList button[data-ts]').forEach(function(b){
+      b.addEventListener('click', function(){ bkRestore(+b.getAttribute('data-ts')); });
+    });
+  });
+}
+
 /* ============ التشغيل ============ */
 function boot(){
   load();
+  checkBackupOnBoot();
+  setTimeout(maybeShowExportBar, 600);
   applyBranding();
   wire();
   refreshPushState();

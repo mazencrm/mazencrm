@@ -1,5 +1,5 @@
 /* CRM Mazen service worker */
-const CACHE = 'crm-mazen-v17';
+const CACHE = 'crm-mazen-v18';
 const SCOPE = self.registration.scope;
 const ASSETS = [
   './',
