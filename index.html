@@ -433,6 +433,7 @@ function save(){
   try{
     localStorage.setItem(KEY, JSON.stringify({v:1, savedAt:new Date().toISOString(), settings:db.settings, clients:db.clients, lands:db.lands, units:db.units}));
     snapshotSoon();
+    serverBackupSoon();
     syncSoon();
   }catch(e){
     if(!saveWarned){ saveWarned = true; toast('المتصفح مش بيسمح بالحفظ. اعمل نسخة احتياطية'); }
@@ -1049,6 +1050,11 @@ function openSettings(){
     +   '<div class="set-actions"><button class="btn btn-ghost" id="setExport" type="button">تصدير البيانات</button>'
     +   '<button class="btn btn-ghost" id="setImport" type="button">استيراد نسخة</button></div>'
     +   '<p class="hint" style="margin-top:8px">التصدير بينزّل ملف فيه كل العملاء والوحدات والإعدادات.</p></div>'
+    + '<div class="set-sec"><h3>نسخة أمان على السيرفر</h3>'
+    +   '<div id="srvLine" class="hint" style="margin-bottom:8px">…</div>'
+    +   '<div class="set-actions"><button class="btn btn-ghost" id="setSrvUp" type="button">ارفع نسخة دلوقتي</button>'
+    +   '<button class="btn btn-ghost" id="setSrvDown" type="button">استرجاع من السيرفر</button></div>'
+    +   '<p class="hint" style="margin-top:8px">نسخة بتترفع لوحدها كل أسبوع على السيرفر، وترجّعها بالرقم السري.</p></div>'
     + '<div class="set-sec"><h3>النسخ التلقائية على الجهاز</h3>'
     +   '<div class="set-actions"><button class="btn btn-ghost" id="setRestore" type="button">استرجاع آخر نسخة</button></div>'
     +   '<div id="snapList" class="hint" style="margin-top:8px">…</div>'
@@ -1088,6 +1094,11 @@ function openSettings(){
       bkRestore(list[0].ts);
     });
   });
+  $('#setSrvUp').addEventListener('click', function(){
+    serverBackupNow().then(function(ok){ toast(ok ? 'تم رفع النسخة على السيرفر' : 'الرفع فشل. جرب تاني'); });
+  });
+  $('#setSrvDown').addEventListener('click', openServerRestore);
+  fillSrvLine();
   fillSnapList();
   openOverlay('sheet');
 }
@@ -1720,6 +1731,109 @@ function fillSnapList(){
       b.addEventListener('click', function(){ bkRestore(+b.getAttribute('data-ts')); });
     });
   });
+}
+
+
+/* ============ نسخة أمان على السيرفر ============ */
+var SRV_BACKUP_URL = 'https://crm-trial.mazentrader144.workers.dev/backup';
+var SRV_META_KEY = 'mazen.crm.lastBackup';
+var SRV_EVERY_MS = 7 * 86400000;
+var srvTimer = null, srvBusy = false;
+
+function srvMeta(){
+  try{ var r = localStorage.getItem(SRV_META_KEY); return r ? JSON.parse(r) : null; }catch(e){ return null; }
+}
+function srvSetMeta(m){ try{ localStorage.setItem(SRV_META_KEY, JSON.stringify(m)); }catch(e){} }
+function srvFmt(ms){ var d = new Date(ms); return pad2(d.getDate()) + '/' + pad2(d.getMonth()+1) + '/' + d.getFullYear() + ' · ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+function serverBackupNow(){
+  if(srvBusy) return Promise.resolve(false);
+  if(dbEmpty()) return Promise.resolve(false);
+  srvBusy = true;
+  var savedAt = Date.now();
+  var body = { key: 'mazen', device: deviceId(), savedAt: savedAt,
+    data: { settings: db.settings, clients: db.clients, lands: db.lands, units: db.units } };
+  return fetch(SRV_BACKUP_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(function(r){ return r.json().catch(function(){ return {}; }); })
+    .then(function(j){
+      srvBusy = false;
+      if(j && j.ok){
+        var c = j.counts || {};
+        srvSetMeta({ at: Date.now(), savedAt: savedAt, clients: c.clients || 0, units: (c.lands || 0) + (c.units || 0) });
+        fillSrvLine();
+        return true;
+      }
+      return false;
+    })
+    .catch(function(){ srvBusy = false; return false; });
+}
+function serverBackupSoon(){
+  if(dbEmpty()) return;
+  var m = srvMeta();
+  if(m && m.at && (Date.now() - m.at) < SRV_EVERY_MS) return;
+  clearTimeout(srvTimer);
+  srvTimer = setTimeout(function(){ serverBackupNow(); }, 8000);
+}
+function fillSrvLine(){
+  var el = $('#srvLine');
+  if(!el) return;
+  var m = srvMeta();
+  if(!m || !m.at){
+    el.textContent = 'لسه مفيش نسخة على السيرفر. أول رفع بيحصل لوحده بعد أول تعديل، أو اضغط «ارفع نسخة دلوقتي».';
+    return;
+  }
+  el.textContent = 'آخر نسخة على السيرفر: ' + srvFmt(m.at) + ' — ' + (m.clients || 0) + ' عميل · ' + (m.units || 0) + ' وحدة';
+}
+function srvErr(msg){ var e = $('#srvErr'); if(e){ e.textContent = msg; e.style.display = 'block'; } }
+function openServerRestore(){
+  $('#sheetTitle').textContent = 'استرجاع من السيرفر';
+  $('#sheetBody').innerHTML =
+      '<div class="form-grid"><div class="field full"><label for="srvPin">الرقم السري</label>'
+    +   '<input id="srvPin" type="password" inputmode="numeric" autocomplete="off" dir="ltr" style="text-align:right" placeholder="••••">'
+    +   '<span class="hint">نفس رقم صفحة المتابعة. بيتستخدم مرة واحدة ومش بيتحفظ.</span></div>'
+    +   '<div id="srvErr" class="hint" style="color:#B3261E;display:none"></div></div>';
+  $('#sheetFoot').innerHTML = '<button class="btn btn-ghost" id="srvCancel" type="button">إلغاء</button>'
+    + '<button class="btn btn-primary" id="srvGo" type="button">جلب النسخة</button>';
+  $('#srvCancel').addEventListener('click', function(){ closeOverlay('sheet'); });
+  $('#srvGo').addEventListener('click', function(){ fetchServerBackup(); });
+  openOverlay('sheet');
+  setTimeout(function(){ var i = $('#srvPin'); if(i) i.focus(); }, 350);
+}
+function fetchServerBackup(){
+  var pinEl = $('#srvPin');
+  var pin = String((pinEl && pinEl.value) || '').trim();
+  if(!pin){ srvErr('اكتب الرقم السري'); return; }
+  var go = $('#srvGo'); if(go){ go.disabled = true; go.textContent = 'بنجيب…'; }
+  fetch(SRV_BACKUP_URL, { method: 'GET', headers: { 'X-Admin-Pin': pin } })
+    .then(function(r){ return r.json().then(function(j){ return { s: r.status, j: j || {} }; }).catch(function(){ return { s: r.status, j: {} }; }); })
+    .then(function(res){
+      if(go){ go.disabled = false; go.textContent = 'جلب النسخة'; }
+      var j = res.j || {};
+      if(res.s === 401){ srvErr('الرقم السري غلط'); return; }
+      if(res.s === 429){ srvErr('محاولات كتير. استنى ربع ساعة وجرب تاني.'); return; }
+      if(res.s === 404 || j.error === 'no_backup'){ srvErr('مفيش نسخة على السيرفر'); return; }
+      if(!j.ok || !j.data){ srvErr('مش قادر أجيب النسخة'); return; }
+      var d = j.data;
+      var c = (d.clients || []).length, l = (d.lands || []).length, u = (d.units || []).length;
+      askConfirm({
+        title: 'استرجاع من السيرفر',
+        text: 'نسخة ' + srvFmt(j.savedAt) + ' فيها ' + c + ' عميل و ' + (l + u) + ' وحدة. هتستبدل البيانات الحالية على الجهاز.',
+        ok: 'استرجاع',
+        danger: false,
+        onYes: function(){
+          db.settings = normSettings(d.settings || {});
+          db.clients = Array.isArray(d.clients) ? d.clients : [];
+          db.lands = Array.isArray(d.lands) ? d.lands : [];
+          db.units = Array.isArray(d.units) ? d.units : [];
+          save(); applyBranding(); renderAll();
+          closeOverlay('sheet');
+          toast('تم الاسترجاع من السيرفر');
+        }
+      });
+    })
+    .catch(function(){
+      if(go){ go.disabled = false; go.textContent = 'جلب النسخة'; }
+      srvErr('مش قادر أوصل للسيرفر');
+    });
 }
 
 /* ============ التشغيل ============ */
